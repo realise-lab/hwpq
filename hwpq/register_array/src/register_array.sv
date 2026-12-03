@@ -2,7 +2,6 @@
 
 /*******************************************************************************
   Module Name: register_array
-  Date: 2026/06/21
   Description: A priority queue implementation that stores elements in a flat
                register array rather than a hierarchical heap. A replace
                operation overwrites the leftmost entry with the new item,
@@ -19,6 +18,10 @@
   Outputs: o_write_ready - High when the queue has room to accept a write
            o_read_ready - High when the queue holds data available to read
            o_data - Output data from the highest priority element
+  Constraints: '0 is the empty slot and dequeue sentinel; all-ones is the
+               max-priority placeholder an ENQ_ENA=0 build resets into.
+               Neither is legal on i_data in either build, so the payload
+               alphabet is 2**DATA_WIDTH - 2 values everywhere.
 *******************************************************************************/
 
 module register_array #(
@@ -71,7 +74,11 @@ module register_array #(
 
   // head valid every cycle since queue_operation folds the command into stage1
   assign o_write_ready = !full;
-  assign o_read_ready = !empty;
+  // A replace-only build resets physically full of '1 placeholders with size==0, so
+  // !empty alone would claim data during the fill phase, before any placeholder is a
+  // real element. ENQ_ENA constant-folds the comparator away in enqueue-capable
+  // builds, which never seat a placeholder at the head.
+  assign o_read_ready = !empty && (ENQ_ENA || o_data != '1);
   assign o_data = queue[0];
 
   always_ff @(posedge i_CLK or negedge i_RSTn) begin
@@ -99,7 +106,7 @@ module register_array #(
       next_size = (empty) ? size :
                   size - 1;
       3'b001:
-      next_size = (o_data == '1 && !ENQ_ENA)    ? size+1 : //special case since reset fills up the pq with highest prio item
+      next_size = (o_data == '1 && !ENQ_ENA)    ? size+1 : // replacing a reset placeholder grows size
                   (size == '0 && i_data != '0) ? size+1 :
                   (size != '0 && i_data == '0) ? size-1 :
                    size;
