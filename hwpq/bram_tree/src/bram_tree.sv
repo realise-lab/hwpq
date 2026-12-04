@@ -1,6 +1,5 @@
 /*******************************************************************************
   Module Name: bram_tree
-  Date: 2025/03/05
   Description: A priority queue implementation using a binary max-heap structure
                stored in block RAM (BRAM). Supports enqueue, dequeue, and replace
                operations.
@@ -14,30 +13,30 @@
   Outputs: o_write_ready - High when the queue has room to accept a write
            o_read_ready - High when the queue holds data available to read
            o_data - Output data from the highest priority element
-
-  Cleanup notes (relative to original):
-    - Removed parent_idx and the parent/left_child/right_child registers
-      (next_state logic never wrote or read them).
-    - Removed three unreachable states: ENQUEUE_COMPARE_ROOT,
-      DEQUEUE_READ_ROOT_CHILDREN, REPLACE_READ_ROOT.
-    - Factored the repeated "are we past the last valid child / are both
-      children inactive" checks into children_out_of_range and
-      both_children_inactive.
-    - Factored the repeated "(state == IDLE) && !(i_read || i_wrt)" term
-      used by all three ready/valid outputs into idle_and_no_new_request.
-    - Replaced all `'{field: value, ...}` assignment-pattern struct literals
-      with field-by-field assignment (next.value = ...; next.position = ...;
-      etc.) for Icarus Verilog compatibility. Plain '0 fills are unaffected.
+  Constraints: QUEUE_SIZE must be 2^k - 1, the full-tree node count.
+               '0 and all-ones are reserved payloads, never legal on i_data.
 *******************************************************************************/
 
-package bram_tree_pkg;
-  localparam integer DATA_WIDTH = 16;
-  localparam integer QUEUE_SIZE = 7;
+module bram_tree #(
+    parameter integer QUEUE_SIZE = 7,
+    parameter integer DATA_WIDTH = 16
+) (
+    input  logic                  i_CLK,
+    input  logic                  i_RSTn,
+    // Inputs
+    input  logic                  i_wrt,    // Write/insert command
+    input  logic                  i_read,   // Read/pop command
+    input  logic [DATA_WIDTH-1:0] i_data,   // Input data
+    // Outputs
+    output logic                  o_write_ready,   // High if the heap can accept a write
+    output logic                  o_read_ready,  // High if the heap has data to read
+    output logic [DATA_WIDTH-1:0] o_data   // Output data (Root node)
+);
+
   localparam integer TREE_DEPTH    = $clog2(QUEUE_SIZE + 1);
   localparam integer NODES_NEEDED  = (1 << TREE_DEPTH) - 1;
   localparam integer ADDRESS_WIDTH = $clog2(NODES_NEEDED);
 
-  // Define your structs here so all modules can see them
   typedef struct packed {
     logic active;
     logic [DATA_WIDTH-1:0] value;
@@ -49,22 +48,6 @@ package bram_tree_pkg;
     logic [ADDRESS_WIDTH-1:0] position;
     logic [ADDRESS_WIDTH-1:0] capacity;
   } bram_tree_curr_t;
-endpackage
-
-import bram_tree_pkg::*;
-
-module bram_tree (
-    input  logic                  i_CLK,
-    input  logic                  i_RSTn,
-    // Inputs
-    input  logic                  i_wrt,    // Write/insert command
-    input  logic                  i_read,   // Read/pop command
-    input  logic [DATA_WIDTH-1:0] i_data,   // Input data
-    // Outputs
-    output logic                  o_write_ready,   // High if the heap is full
-    output logic                  o_read_ready,  // High if the heap is empty
-    output logic [DATA_WIDTH-1:0] o_data   // Output data (Root node)
-);
 
   typedef enum logic [3:0] {
     IDLE                    = 4'd0,
@@ -90,7 +73,18 @@ module bram_tree (
 
   logic children_out_of_range;
   logic both_children_inactive;
-  logic idle_and_no_new_request;
+  logic fsm_idle;
+
+  // The BRAM has no reset port; the fill sequencer runs after every reset to
+  // explicitly write the initial values to all nodes.
+  logic                            filling;
+  logic [ADDRESS_WIDTH-1:0]        fill_cnt;
+  logic [$clog2(TREE_DEPTH+1)-1:0] fill_level;
+  logic [ADDRESS_WIDTH+1:0]        fill_bound;
+  logic [ADDRESS_WIDTH-1:0]        fill_cap;
+
+  // fill_cap halves per fill_level, so each depth's nodes get that subtree's capacity.
+  assign fill_cap = ADDRESS_WIDTH'(((NODES_NEEDED + 1) >> fill_level) - 1);
 
 
   // BRAM signals
@@ -103,9 +97,25 @@ module bram_tree (
   bram_tree_mem_t     dout_a;
   bram_tree_mem_t     dout_b;
 
-  rams_tdp_rf_rf bram_inst (
-    .clka (i_CLK), .ena(1'b1), .wea(we_a), .addra(addr_a), .dia(din_a), .doa(dout_a),
-    .clkb (i_CLK), .enb(1'b1), .web(we_b), .addrb(addr_b), .dib(din_b), .dob(dout_b)
+  // RAM struct<->vector conversions stay explicit (not an implicit port coercion),
+  // because simulators disagree on implicit struct-to-vector port connections.
+
+  localparam integer MEM_WIDTH = $bits(bram_tree_mem_t);
+
+  logic [MEM_WIDTH-1:0] ram_din_a, ram_din_b, ram_dout_a, ram_dout_b;
+
+  assign ram_din_a = din_a;
+  assign ram_din_b = din_b;
+  assign dout_a    = bram_tree_mem_t'(ram_dout_a);
+  assign dout_b    = bram_tree_mem_t'(ram_dout_b);
+
+  rams_tdp_rf_rf #(
+      .WIDTH    (MEM_WIDTH),
+      .DEPTH    (NODES_NEEDED),
+      .CAP_WIDTH(ADDRESS_WIDTH)
+  ) bram_inst (
+    .clka (i_CLK), .ena(1'b1), .wea(we_a), .addra(addr_a), .dia(ram_din_a), .doa(ram_dout_a),
+    .clkb (i_CLK), .enb(1'b1), .web(we_b), .addrb(addr_b), .dib(ram_din_b), .dob(ram_dout_b)
   );
 
   always_ff @(posedge i_CLK or negedge i_RSTn) begin : fsm_seq
@@ -121,6 +131,26 @@ module bram_tree (
       queue_size <= next_queue_size;
       curr       <= next;
       top_level  <= next_top_level;
+    end
+  end
+
+  // Reset fill sequencer
+  always_ff @(posedge i_CLK or negedge i_RSTn) begin : fill_seq
+    if (!i_RSTn) begin
+      filling    <= 1'b1;
+      fill_cnt   <= '0;
+      fill_level <= '0;
+      fill_bound <= 'd1;
+    end else if (filling) begin
+      if (fill_cnt == ADDRESS_WIDTH'(NODES_NEEDED - 1)) begin
+        filling <= 1'b0;
+      end else begin
+        fill_cnt <= fill_cnt + 1'b1;
+        if ((fill_cnt + 1'b1) == fill_bound[ADDRESS_WIDTH-1:0]) begin
+          fill_level <= fill_level + 1'b1;
+          fill_bound <= (fill_bound << 1) + 'd1;
+        end
+      end
     end
   end
 
@@ -142,9 +172,19 @@ module bram_tree (
     children_out_of_range  = (child_idx_left > QUEUE_SIZE) || (child_idx_right > QUEUE_SIZE);
     both_children_inactive = !dout_a.active && !dout_b.active;
 
+    if (filling) begin
+      // During the filling phase, the FSM is parked in IDLE and the BRAM is being written with initial values
+      next_state     = IDLE;
+      addr_a         = fill_cnt;
+      we_a           = 1'b1;
+      din_a.active   = 1'b0;
+      din_a.value    = '0;
+      din_a.capacity = fill_cap;
+      we_b           = 1'b0;
+    end else begin
     case (state)
       IDLE: begin
-        if (i_wrt && !i_read) begin // --- ENQUEUE ---
+        if (i_wrt && !i_read && (queue_size != QUEUE_SIZE)) begin // --- ENQUEUE ---
           if (queue_size == 0) begin
             next_top_level.active   = 1'b1;
             next_top_level.value    = i_data;
@@ -173,7 +213,7 @@ module bram_tree (
             next_state = ENQUEUE_COMPARE_CHILD;
           end
           next_queue_size = queue_size + 1;
-        end else if (!i_wrt && i_read) begin // --- DEQUEUE ---
+        end else if (!i_wrt && i_read && (queue_size != 0)) begin // --- DEQUEUE ---
           next_top_level.active   = 1'b0;
           next_top_level.value    = '0;
           next_top_level.capacity = top_level.capacity + 1;
@@ -189,12 +229,13 @@ module bram_tree (
         end else if (i_wrt && i_read) begin // --- REPLACE ---
           next.value    = i_data;
           next.position = 0;
-          next.capacity = (empty) ? top_level.capacity + 1 : top_level.capacity;
+          // A replace on an empty queue inserts: capacity drops to QUEUE_SIZE-1.
+          next.capacity = (empty) ? ADDRESS_WIDTH'(QUEUE_SIZE - 1) : top_level.capacity;
 
           if (queue_size == 0) begin
             next_top_level.active   = 1'b1;
             next_top_level.value    = i_data;
-            next_top_level.capacity = top_level.capacity + 1;
+            next_top_level.capacity = ADDRESS_WIDTH'(QUEUE_SIZE - 1);
             next_state = IDLE;
           end else begin
             next_top_level.active   = 1'b0;
@@ -546,11 +587,14 @@ module bram_tree (
         end
       end
     endcase
+    end
   end
 
-  assign idle_and_no_new_request = (state == IDLE) && !(i_read || i_wrt);
-  assign o_write_ready = (queue_size != QUEUE_SIZE) && idle_and_no_new_request;
-  assign o_read_ready  = (queue_size != 0)           && idle_and_no_new_request;
+  // fsm_idle is gated on !filling so both readies stay low through the reset fill.
+  assign fsm_idle      = (state == IDLE) && !filling;
+  // Readies depend on state only, never on i_wrt/i_read, or a hold-valid master deadlocks.
+  assign o_write_ready = (queue_size != QUEUE_SIZE) && fsm_idle;
+  assign o_read_ready  = (queue_size != 0)          && fsm_idle;
   assign o_data        = (queue_size == 0) ? 0 : top_level.value;
   assign empty          = (queue_size == 0);
 endmodule

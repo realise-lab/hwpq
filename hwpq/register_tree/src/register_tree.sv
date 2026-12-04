@@ -2,7 +2,6 @@
 
 /*******************************************************************************
   Module Name: register_tree
-  Date: 2026/06/22
   Description: A register-based priority queue that preserves the heap
                property across a binary tree of registers, closely
                resembling a software heap. Enqueue searches for the leftmost
@@ -20,6 +19,12 @@
   Outputs: o_write_ready - High when the queue has room to accept a write
            o_read_ready - High when the queue holds data available to read
            o_data - Output data from the highest priority element
+  Constraints: QUEUE_SIZE must be 2^k - 1: it is also NODES_NEEDED, the
+               full-tree node count.
+               '0 is the empty slot and dequeue sentinel; all-ones is the
+               max-priority placeholder an ENQ_ENA=0 build resets into.
+               Neither is legal on i_data in either build, so the payload
+               alphabet is 2**DATA_WIDTH - 2 values everywhere.
 *******************************************************************************/
 
 module register_tree #(
@@ -45,11 +50,12 @@ module register_tree #(
   //----------------------------------------------------------------------
   localparam int TREE_DEPTH = $clog2(QUEUE_SIZE);  // depth of the tree
   localparam int NODES_NEEDED = (1 << TREE_DEPTH) - 1;  // number of nodes needed to initialize
-  // Worst-case settle cycles: enqueue climbs (~TREE_DEPTH/2, two levels/cycle),
-  // dequeue/replace sink and finish in one cycle
-  localparam int CLIMB_CYCLES = (TREE_DEPTH + 2) / 2;
-  localparam int SINK_CYCLES  = 1;
+  // A full sink or climb at two levels per cycle; enqueue's empty-leaf search needs it.
+  localparam int CLIMB_CYCLES = (TREE_DEPTH + 1) / 2;
+  localparam int SINK_CYCLES  = TREE_DEPTH / 2;
   localparam int SETTLE_MAX   = (CLIMB_CYCLES > SINK_CYCLES) ? CLIMB_CYCLES : SINK_CYCLES;
+  // After a dequeue or replace the root outranks the tree within one cycle; the sink goes on.
+  localparam int HEAD_CYCLES  = (SINK_CYCLES < 1) ? SINK_CYCLES : 1;
   localparam int CNT_W        = $clog2(SETTLE_MAX + 1);
 
   //----------------------------------------------------------------------
@@ -67,8 +73,10 @@ module register_tree #(
   logic enqueue, dequeue, replace;
   logic head_valid, can_accept;
 
-  // Settle countdown (see the settled-detector section below)
+  // Settle and head countdowns (see the settled-detector section below)
   logic [CNT_W-1:0] settle_cnt, next_settle_cnt;
+  logic [CNT_W-1:0] head_cnt, next_head_cnt;
+  logic head_ready;
 
   // Results of each operation - calculated in parallel
   logic [DATA_WIDTH-1:0] swap_result[NODES_NEEDED];
@@ -105,15 +113,20 @@ module register_tree #(
   // Signals assignments
   //----------------------------------------------------------------------
   // A command is refused unless the queue can honor it (this also gates size).
-  // Enqueue/dequeue gate on full/empty; replace pops-and-pushes so needs neither.
+  // Replace needs a known head, or room when empty; a replace-only build takes either ready.
   assign enqueue = ENQ_ENA && i_wrt && !i_read && o_write_ready;
   assign dequeue = !i_wrt && i_read && o_read_ready;
-  assign replace = i_wrt && i_read && can_accept && head_valid;
+  assign replace = i_wrt && i_read && (ENQ_ENA ? (o_read_ready || (empty && o_write_ready))
+                                               : (o_read_ready || o_write_ready));
   // Size counter signals
   assign empty = (size <= 0);
   assign full = (size >= QUEUE_SIZE);
   assign o_write_ready = !full && can_accept;
-  assign o_read_ready  = !empty && head_valid;
+  // A replace-only build resets physically full of '1 placeholders with size==0, so
+  // !empty alone would claim data during the fill phase, before any placeholder is a
+  // real element. ENQ_ENA constant-folds the comparator away in enqueue-capable
+  // builds, which never seat a placeholder at the head.
+  assign o_read_ready  = !empty && head_ready && (ENQ_ENA || o_data != '1);
   assign o_data = queue[0];
 
   //----------------------------------------------------------------------
@@ -128,47 +141,50 @@ module register_tree #(
     for (int lvl = 0; lvl < TREE_DEPTH; lvl++) begin
       if (lvl % 2 == 0 && lvl < TREE_DEPTH - 1) begin
         for (int i = 0; i < NODES_NEEDED; i++) begin
-          // Get parent and children
-          parent = even_phase_queue[i];
-          left_child = (2*i+1 < NODES_NEEDED) ? even_phase_queue[2*i+1] : '0;
-          right_child = (2*i+2 < NODES_NEEDED) ? even_phase_queue[2*i+2] : '0;
+          // Constant bound for iverilog; the guard keeps each pass to its own level.
+          if (i >= (1 << lvl) - 1 && i < (1 << (lvl + 1)) - 1) begin
+            // Get parent and children
+            parent = even_phase_queue[i];
+            left_child = (2*i+1 < NODES_NEEDED) ? even_phase_queue[2*i+1] : '0;
+            right_child = (2*i+2 < NODES_NEEDED) ? even_phase_queue[2*i+2] : '0;
           
-          // Compare logic
-          left_greater_than_right = (left_child > right_child);
-          parent_less_than_left = (parent < left_child);
-          parent_less_than_right = (parent < right_child);
+            // Compare logic
+            left_greater_than_right = (left_child > right_child);
+            parent_less_than_left = (parent < left_child);
+            parent_less_than_right = (parent < right_child);
           
-          if (left_greater_than_right && parent_less_than_left) begin
-            new_parent = left_child;
-          end else if (!left_greater_than_right && parent_less_than_right) begin
-            new_parent = right_child;
-          end else begin
-            new_parent = parent;
-          end
+            if (left_greater_than_right && parent_less_than_left) begin
+              new_parent = left_child;
+            end else if (!left_greater_than_right && parent_less_than_right) begin
+              new_parent = right_child;
+            end else begin
+              new_parent = parent;
+            end
             
-          if (left_greater_than_right && parent_less_than_left) begin
-            new_left = parent;
-          end else begin
-            new_left = left_child;
-          end
+            if (left_greater_than_right && parent_less_than_left) begin
+              new_left = parent;
+            end else begin
+              new_left = left_child;
+            end
             
-          if (!left_greater_than_right && parent_less_than_right) begin
-            new_right = parent;
-          end else begin
-            new_right = right_child;
-          end
+            if (!left_greater_than_right && parent_less_than_right) begin
+              new_right = parent;
+            end else begin
+              new_right = right_child;
+            end
           
-          // Update queue with new values
-          even_phase_queue[i] = new_parent;
-          if (2*i+1 < NODES_NEEDED) begin 
-            even_phase_queue[2*i+1] = new_left;
-          end else begin
-            // No left child
-          end
-          if (2*i+2 < NODES_NEEDED) begin
-            even_phase_queue[2*i+2] = new_right;
-          end else begin
-            // No right child
+            // Update queue with new values
+            even_phase_queue[i] = new_parent;
+            if (2*i+1 < NODES_NEEDED) begin 
+              even_phase_queue[2*i+1] = new_left;
+            end else begin
+              // No left child
+            end
+            if (2*i+2 < NODES_NEEDED) begin
+              even_phase_queue[2*i+2] = new_right;
+            end else begin
+              // No right child
+            end
           end
         end
       end else begin
@@ -184,47 +200,49 @@ module register_tree #(
     for (int lvl = 0; lvl < TREE_DEPTH; lvl++) begin
       if (lvl % 2 == 1 && lvl < TREE_DEPTH - 1) begin
         for (int i = 0; i < NODES_NEEDED; i++) begin
-          // Get parent and children
-          parent = final_swap_result[i];
-          left_child = (2*i+1 < NODES_NEEDED) ? final_swap_result[2*i+1] : '0;
-          right_child = (2*i+2 < NODES_NEEDED) ? final_swap_result[2*i+2] : '0;
+          if (i >= (1 << lvl) - 1 && i < (1 << (lvl + 1)) - 1) begin
+            // Get parent and children
+            parent = final_swap_result[i];
+            left_child = (2*i+1 < NODES_NEEDED) ? final_swap_result[2*i+1] : '0;
+            right_child = (2*i+2 < NODES_NEEDED) ? final_swap_result[2*i+2] : '0;
           
-          // Compare logic
-          left_greater_than_right = (left_child > right_child);
-          parent_less_than_left = (parent < left_child);
-          parent_less_than_right = (parent < right_child);
+            // Compare logic
+            left_greater_than_right = (left_child > right_child);
+            parent_less_than_left = (parent < left_child);
+            parent_less_than_right = (parent < right_child);
           
-          if (left_greater_than_right && parent_less_than_left) begin
-            new_parent = left_child;
-          end else if (!left_greater_than_right && parent_less_than_right) begin
-            new_parent = right_child;
-          end else begin
-            new_parent = parent;
-          end
+            if (left_greater_than_right && parent_less_than_left) begin
+              new_parent = left_child;
+            end else if (!left_greater_than_right && parent_less_than_right) begin
+              new_parent = right_child;
+            end else begin
+              new_parent = parent;
+            end
             
-          if (left_greater_than_right && parent_less_than_left) begin
-            new_left = parent;
-          end else begin
-            new_left = left_child;
-          end
+            if (left_greater_than_right && parent_less_than_left) begin
+              new_left = parent;
+            end else begin
+              new_left = left_child;
+            end
             
-          if (!left_greater_than_right && parent_less_than_right) begin
-            new_right = parent;
-          end else begin
-            new_right = right_child;
-          end
+            if (!left_greater_than_right && parent_less_than_right) begin
+              new_right = parent;
+            end else begin
+              new_right = right_child;
+            end
           
-          // Update queue with new values
-          final_swap_result[i] = new_parent;
-          if (2*i+1 < NODES_NEEDED) begin
-            final_swap_result[2*i+1] = new_left;
-          end else begin
-            // No left child
-          end
-          if (2*i+2 < NODES_NEEDED) begin
-            final_swap_result[2*i+2] = new_right;
-          end else begin
-            // No right child
+            // Update queue with new values
+            final_swap_result[i] = new_parent;
+            if (2*i+1 < NODES_NEEDED) begin
+              final_swap_result[2*i+1] = new_left;
+            end else begin
+              // No left child
+            end
+            if (2*i+2 < NODES_NEEDED) begin
+              final_swap_result[2*i+2] = new_right;
+            end else begin
+              // No right child
+            end
           end
         end
       end else begin
@@ -283,7 +301,7 @@ module register_tree #(
       next_size = (empty) ? size :
                   size - 1;
       3'b001:
-      next_size = (o_data == '1 && !ENQ_ENA)    ? size+1 : //special case since reset fills up the pq with highest prio item
+      next_size = (o_data == '1 && !ENQ_ENA)    ? size+1 : // replacing a reset placeholder grows size
                   (size == '0 && i_data != '0) ? size+1 :
                   (size != '0 && i_data == '0) ? size-1 :
                    size;
@@ -298,12 +316,14 @@ module register_tree #(
       end
       size            <= 0;
       settle_cnt      <= '0;  // reset queue is settled
+      head_cnt        <= '0;
     end else begin
       for (int i = 0; i < NODES_NEEDED; i++) begin
         queue[i] <= next_queue[i];
       end
       size            <= next_size;
       settle_cnt      <= next_settle_cnt;
+      head_cnt        <= next_head_cnt;
     end
   end
 
@@ -323,12 +343,22 @@ module register_tree #(
 
   assign head_valid = (settle_cnt == 0);
 
+  // The read side reopens once the root outranks the tree, the write side once all of it has
+  // settled. A command cycle skips that cycle's sift passes; every command reloads both
+  // countdowns, which covers the sift still in flight. An enqueue's climb can reach the root,
+  // so it holds the read side for the whole climb.
+  always_comb begin : calculate_next_head_cnt
+    if (enqueue) next_head_cnt = CLIMB_CYCLES[CNT_W-1:0];
+    else if (dequeue || replace) next_head_cnt = HEAD_CYCLES[CNT_W-1:0];
+    else if (head_cnt != 0) next_head_cnt = head_cnt - 1'b1;
+    else next_head_cnt = '0;
+  end
+
+  assign head_ready = (head_cnt == 0);
+
   // Data-adaptive alternatives (release earlier, but put a cone on the critical
   // path). O(1) root-local is sound only without enqueue (a climber can outrank
   // the root while hidden below it); O(N) invariant covers enqueue too.
-  //
-  // this extends the critical path but ultimately allows more ops per cycle - likely queue size dependent,
-  // and i only ran one before+after synth. the tb did take fewer cycles witht this though. 
   //
   //   assign head_valid = (NODES_NEEDED < 2 || queue[0] >= queue[1]) &&
   //                       (NODES_NEEDED < 3 || queue[0] >= queue[2]);  // !ENQ_ENA
@@ -343,8 +373,7 @@ module register_tree #(
   //   end
   //   assign head_valid = !viol;
 
-  // Accepting a command mid-settle would discard the pending heapify (swap_result
-  // is applied only in the default branch), so absorb requires the same quiescence.
+  // An enqueue searches the leaves for an empty slot, which a sink in flight has not reached.
   assign can_accept = head_valid;
 
 endmodule
