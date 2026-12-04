@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 #
 # Run every testbench in the suite
-# Usage: test/run_all_sims.sh
+# Usage: test/run_all_sims.sh [--list-only]
+#   --list-only  write each testbench's file list and print the paths; run nothing
 #
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# module_dir | testbench_file | top_module [| compile_flags]
+LIST_ONLY=()
+[ "${1:-}" = "--list-only" ] && LIST_ONLY=(--list-only)
+
+# module_dir | testbench_file | top_module [| defines]
 #
 # Each entry is a thin shim that `includes test/common/hwpq_tb_common.svh. hybrid_tree is
 # omitted: its RTL does not compile under iverilog.
@@ -36,6 +40,10 @@ overall_status=0
 
 for entry in "${TESTS[@]}"; do
   IFS='|' read -r module tb top flags <<< "$entry"
+  if [ ${#LIST_ONLY[@]} -gt 0 ]; then
+    "${SCRIPT_DIR}/run_sim.sh" --list-only "${module}" "${tb}" "${top}" "${flags}" || overall_status=1
+    continue
+  fi
   echo "#############################################################"
   echo "# ${module}  (${tb})"
   echo "#############################################################"
@@ -47,6 +55,8 @@ for entry in "${TESTS[@]}"; do
   fi
   echo
 done
+
+[ ${#LIST_ONLY[@]} -gt 0 ] && exit "${overall_status}"
 
 echo "============================================================"
 echo "Summary"

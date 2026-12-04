@@ -1,36 +1,46 @@
 #!/usr/bin/env bash
 #
-# Compile and run a single module's testbench with Icarus Verilog.
+# Compile and run one testbench with Icarus Verilog, from a file list any SystemVerilog
+# simulator accepts with -f: build/<top_module>/files.f, absolute paths, packages first.
 #
-# Usage: test/run_sim.sh <module_dir> <testbench_file> <top_module> [<compile_flags>]
+# Usage: test/run_sim.sh [--list-only] <module_dir> <testbench_file> <top_module> [<defines>]
+#                        [+plusarg ...]
+#   --list-only       write the file list, print its path, and stop
 #   <module_dir>      name under hwpq/ (e.g. register_tree)
 #   <testbench_file>  path to the testbench .sv, relative to the repo root
 #                     (e.g. hwpq/register_tree/test/register_tree_tb.sv)
 #   <top_module>      top-level module name declared in the testbench (e.g. register_tree_tb)
-#   <compile_flags>   optional extra compiler arguments, word-split (e.g. -DHYBRID_TREE_COUNT=2)
+#   <defines>         optional, word-split, each -DNAME or -DNAME=VALUE (e.g. -DHYBRID_TREE_COUNT=2)
+#   +plusarg          passed to the simulation
 #
 # Runs from any working directory: paths are resolved against the repo root, not $PWD.
 #
 set -eu
 
+LIST_ONLY=0
+if [ "${1:-}" = "--list-only" ]; then
+  LIST_ONLY=1
+  shift
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$(dirname "${SCRIPT_DIR}")"
+ROOT="$(dirname "${SCRIPT_DIR}")"
+cd "${ROOT}"
 
 MODULE="$1"
 TB="$2"
 TOP="$3"
-read -r -a FLAGS <<< "${4:-}"
+read -r -a DEFINES <<< "${4:-}"
+PLUSARGS=("${@:5}")
 
 SRC_DIR="hwpq/${MODULE}/src"
-# sharing build/${MODULE} would let the runs clobber each other's sim.vvp/sim.log.
+# Keyed by top module: the two testbenches of one module would otherwise clobber each other.
 BUILD="build/${TOP}"
+LIST="${BUILD}/files.f"
 LOG="${BUILD}/sim.log"
 mkdir -p "${BUILD}"
 
 shopt -s nullglob
-PKGS=()
-REST=()
-
 ALL_FILES=("${SRC_DIR}"/*.sv)
 
 if [ "${#ALL_FILES[@]}" -eq 0 ]; then
@@ -38,20 +48,36 @@ if [ "${#ALL_FILES[@]}" -eq 0 ]; then
   exit 1
 fi
 
-for f in "${ALL_FILES[@]}"; do
-  if grep -qE '^[[:space:]]*package[[:space:]]' "$f"; then
-    PKGS+=("$f")
-  else
-    REST+=("$f")
-  fi
+for d in ${DEFINES[@]+"${DEFINES[@]}"}; do
+  case "$d" in
+    -D?*) ;;
+    *) echo "::error::${MODULE}: '$d' is not a -DNAME[=VALUE] define"; exit 1 ;;
+  esac
 done
 
+# A file that imports a package must come after it.
+is_pkg() { grep -qE '^[[:space:]]*package[[:space:]]' "$1"; }
+{
+  echo "+incdir+${SCRIPT_DIR}/common"
+  for d in ${DEFINES[@]+"${DEFINES[@]}"}; do echo "+define+${d#-D}"; done
+  for f in "${ALL_FILES[@]}"; do is_pkg "$f" && echo "${ROOT}/$f"; done
+  for f in "${ALL_FILES[@]}"; do is_pkg "$f" || echo "${ROOT}/$f"; done
+  echo "${ROOT}/${TB}"
+} > "${LIST}"
+
+if [ "${LIST_ONLY}" -eq 1 ]; then
+  echo "${ROOT}/${LIST}"
+  exit 0
+fi
+
 echo "==> Compiling ${MODULE} (top: ${TOP})"
-iverilog -g2012 -Wall -I "${SCRIPT_DIR}/common" -s "${TOP}" -o "${BUILD}/sim.vvp" ${FLAGS[@]+"${FLAGS[@]}"} "${PKGS[@]}" "${REST[@]}" "${TB}"
+iverilog -g2012 -Wall -s "${TOP}" -o "${BUILD}/sim.vvp" -c "${LIST}"
 
 echo "==> Running ${MODULE}"
-vvp "${BUILD}/sim.vvp" | tee "${LOG}"
+set +e
+vvp "${BUILD}/sim.vvp" ${PLUSARGS[@]+"${PLUSARGS[@]}"} | tee "${LOG}"
 status="${PIPESTATUS[0]}"
+set -e
 
 echo "==> Checking results for ${MODULE}"
 
