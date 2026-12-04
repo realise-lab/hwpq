@@ -2,11 +2,10 @@
 
 /*******************************************************************************
   Module Name: register_tree_pipelined
-  Date: 2026/06/21
   Description: A pipelined version of the register tree architecture that
                divides the compare-and-swap logic between clock cycles to
-               reduce combinational path length, at the cost of enqueue
-               taking two cycles to propagate a new entry into place.
+               reduce combinational path length: a sift moves one level per
+               cycle, so every op settles in about TREE_DEPTH cycles.
   Parameters: ENQ_ENA - Enables the enqueue datapath when set
               QUEUE_SIZE - Maximum number of elements in the priority queue
               DATA_WIDTH - Bit width of data elements
@@ -18,6 +17,12 @@
   Outputs: o_write_ready - High when the queue has room to accept a write
            o_read_ready - High when the queue holds data available to read
            o_data - Output data from the highest priority element
+  Constraints: QUEUE_SIZE must be 2^k - 1: it is also NODES_NEEDED, the
+               full-tree node count.
+               '0 is the empty slot and dequeue sentinel; all-ones is the
+               max-priority placeholder an ENQ_ENA=0 build resets into.
+               Neither is legal on i_data in either build, so the payload
+               alphabet is 2**DATA_WIDTH - 2 values everywhere.
 *******************************************************************************/
 
 module register_tree_pipelined #(
@@ -43,9 +48,12 @@ module register_tree_pipelined #(
   //----------------------------------------------------------------------
   localparam int TREE_DEPTH = $clog2(QUEUE_SIZE);  // depth of the tree
   localparam int NODES_NEEDED = (1 << TREE_DEPTH) - 1;  // number of nodes needed to initialize
-  // Worst-case settle cycles. One level sifted per cycle => uniform bound for
-  // every op (climb or sink): TREE_DEPTH-1 transitions + a parity-slack cycle.
-  localparam int SETTLE_CYCLES = TREE_DEPTH;
+  // Settle cycles after an accept: TREE_DEPTH-1 levels, one per cycle, alternating parity and
+  // starting on an even level. A climb whose leaf parent sits on an odd level (odd TREE_DEPTH)
+  // waits one cycle more.
+  localparam int SETTLE_CYCLES = TREE_DEPTH - int'(TREE_DEPTH % 2 == 0);
+  // After a dequeue or replace the root outranks the tree within two cycles; the sink goes on.
+  localparam int HEAD_CYCLES   = (SETTLE_CYCLES < 2) ? SETTLE_CYCLES : 2;
   localparam int CNT_W         = $clog2(SETTLE_CYCLES + 1);
 
   //----------------------------------------------------------------------
@@ -66,6 +74,8 @@ module register_tree_pipelined #(
   logic head_valid, can_accept;
 
   logic [CNT_W-1:0] settle_cnt, next_settle_cnt;
+  logic [CNT_W-1:0] head_cnt, next_head_cnt;
+  logic head_ready;
 
   int found_empty_index;
 
@@ -87,10 +97,11 @@ module register_tree_pipelined #(
   //----------------------------------------------------------------------
 
   // A command is refused unless the queue can honor it (this also gates size).
-  // Enqueue/dequeue gate on full/empty; replace pops-and-pushes so needs neither.
+  // Replace needs a known head, or room when empty; a replace-only build takes either ready.
   assign enqueue = (ENQ_ENA && i_wrt && !i_read) ? o_write_ready : 1'b0;
   assign dequeue = (!i_wrt && i_read) ? o_read_ready : 1'b0;
-  assign replace = (i_wrt && i_read) ? (can_accept && head_valid) : 1'b0;
+  assign replace = (i_wrt && i_read) ? (ENQ_ENA ? (o_read_ready || (empty && o_write_ready))
+                                                : (o_read_ready || o_write_ready)) : 1'b0;
 
   // full/empty are REGISTERED (see update_registers): flopping the >=QUEUE_SIZE
   // comparator keeps it off the decode path; value is identical every cycle.
@@ -98,7 +109,11 @@ module register_tree_pipelined #(
   assign next_full  = (next_size >= QUEUE_SIZE) ? 1'b1 : 1'b0;
 
   assign o_write_ready = !full && can_accept;
-  assign o_read_ready = !empty && head_valid;
+  // A replace-only build resets physically full of '1 placeholders with size==0, so
+  // !empty alone would claim data during the fill phase, before any placeholder is a
+  // real element. ENQ_ENA constant-folds the comparator away in enqueue-capable
+  // builds, which never seat a placeholder at the head.
+  assign o_read_ready = !empty && head_ready && (ENQ_ENA || o_data != '1);
   assign o_data = queue[0];
 
   //----------------------------------------------------------------------
@@ -235,7 +250,7 @@ module register_tree_pipelined #(
       next_size = (empty) ? size :
                   size - 1;
       3'b001:
-      next_size = (o_data == '1 && !ENQ_ENA)    ? size+1 : //special case since reset fills up the pq with highest prio item
+      next_size = (o_data == '1 && !ENQ_ENA)    ? size+1 : // replacing a reset placeholder grows size
                   (size == '0 && i_data != '0) ? size+1 :
                   (size != '0 && i_data == '0) ? size-1 :
                    size;
@@ -251,6 +266,7 @@ module register_tree_pipelined #(
       size            <= 0;
       even_cycle_flag <= 1'b1;
       settle_cnt      <= '0;  // reset queue is settled
+      head_cnt        <= '0;
       full            <= 1'b0;
       empty           <= 1'b1;  // size resets to 0
     end else begin
@@ -260,6 +276,7 @@ module register_tree_pipelined #(
       size            <= next_size;
       even_cycle_flag <= next_even_cycle_flag;
       settle_cnt      <= next_settle_cnt;
+      head_cnt        <= next_head_cnt;
       full            <= next_full;
       empty           <= next_empty;
     end
@@ -267,7 +284,7 @@ module register_tree_pipelined #(
 
   // Settled detector: uniform settle countdown (see localparams). head_valid is
   // a compare against a counter flop, not an O(N) heap scan, to keep it off the
-  // critical path (that cone failed by ~1ns when flopped)
+  // critical path.
   always_comb begin : calculate_next_settle_cnt
     if (enqueue || dequeue || replace) begin
       next_settle_cnt = SETTLE_CYCLES[CNT_W-1:0];
@@ -280,12 +297,22 @@ module register_tree_pipelined #(
 
   assign head_valid = (settle_cnt == 0);
 
+  // The read side reopens once the root outranks the tree, the write side once all of it has
+  // settled. A command cycle skips that cycle's sift pass and restarts at an even level;
+  // every command reloads both countdowns, which covers the sift still in flight. An
+  // enqueue's climb can reach the root, so it holds the read side for the whole climb.
+  always_comb begin : calculate_next_head_cnt
+    if (enqueue) next_head_cnt = SETTLE_CYCLES[CNT_W-1:0];
+    else if (dequeue || replace) next_head_cnt = HEAD_CYCLES[CNT_W-1:0];
+    else if (head_cnt != 0) next_head_cnt = head_cnt - 1'b1;
+    else next_head_cnt = '0;
+  end
+
+  assign head_ready = (head_cnt == 0);
+
   // Data-adaptive alternative (releases earlier, but puts an O(N) cone on the
   // critical path). This module needs the FULL invariant even without enqueue:
-  // it sifts one level-pair/cycle, so root-local reports settled early.
-  
-  // this decreased FMax but ultimately increased throughput for some queue sizes
-  
+  // it sifts one level per cycle, so root-local reports settled early.
   //   always_comb begin : heap_invariant_detector
   //     head_valid = 1'b1;
   //     for (int i = 0; i < NODES_NEEDED; i++) begin
@@ -294,8 +321,7 @@ module register_tree_pipelined #(
   //     end
   //   end
 
-  // Accepting a command mid-settle would discard the pending heapify (swap_result
-  // is applied only in the default branch), so absorb requires the same quiescence.
+  // An enqueue searches the leaves for an empty slot, which a sink in flight has not reached.
   assign can_accept = head_valid;
 
 endmodule
