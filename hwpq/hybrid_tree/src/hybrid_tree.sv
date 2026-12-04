@@ -1,6 +1,5 @@
 /*******************************************************************************
   Module Name: hybrid_tree
-  Date: 2025/03/21
   Description: A hybrid priority queue (Max H-PQ) that combines a register
                array holding the root nodes of multiple BRAM-based trees. New
                items replace the leftmost register entry and propagate down
@@ -17,6 +16,8 @@
   Outputs: o_write_ready - High when the queue has room to accept a write
            o_read_ready - High when the queue holds data available to read
            o_data - Output data from the highest priority element
+  Constraints: Does not compile under iverilog, so it is excluded from the
+               simulation suite and from formal scope.
 *******************************************************************************/
 
 module hybrid_tree #(
