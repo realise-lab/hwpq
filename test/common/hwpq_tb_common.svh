@@ -99,10 +99,6 @@ typedef enum int {
 
 always #5 i_CLK <= ~i_CLK;
 
-// Free-running cycle counter for cycles/op measurement
-int cycle = 0;
-always @(posedge i_CLK) if (i_RSTn) cycle <= cycle + 1;
-
 // The one way a run ends: the verdict line, then $finish on a pass or $fatal on a failure.
 task automatic end_run();
   if (error_count == 0) begin
@@ -152,8 +148,6 @@ initial begin
   test_drain();
 
   if (`TB_READ_RECOVERY && ENQ_ENA) test_read_recovery();
-
-  report_measurements();
 
   end_run();
 end

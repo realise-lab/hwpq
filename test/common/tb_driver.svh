@@ -78,39 +78,6 @@ task automatic read_recovery();
   if (`TB_READ_RECOVERY) @(negedge i_CLK);
 endtask
 
-// Cycles/op measurement (pure reporting)
-// Latency of an accepted op = posedges from the command-capture edge until the DUT is quiescent again.
-// Replaces the hardcoded PERFORMANCE_FACTORS constants
-
-int meas_count [1:3];
-int meas_sum   [1:3];
-int meas_min   [1:3];
-int meas_max   [1:3];
-
-task automatic record(input operation_t op, input int latency);
-  if (meas_count[op] == 0 || latency < meas_min[op]) meas_min[op] = latency;
-  if (latency > meas_max[op]) meas_max[op] = latency;
-  meas_sum[op]   += latency;
-  meas_count[op] += 1;
-endtask
-
-task automatic report_measurements();
-  string name;
-  $display("\n--- measured cycles/op (QUEUE_SIZE=%0d, ENQ_ENA=%0b) ---", QUEUE_SIZE, ENQ_ENA);
-  $display("  op        n     min    mean     max");
-  for (int op = ENQUEUE; op <= REPLACE; op++) begin
-    case (op)
-      ENQUEUE: name = "enqueue";
-      DEQUEUE: name = "dequeue";
-      REPLACE: name = "replace";
-    endcase
-    if (meas_count[op] > 0) begin
-      $display("  %-8s %4d   %5d   %5.2f   %5d", name, meas_count[op],
-               meas_min[op], real'(meas_sum[op]) / real'(meas_count[op]), meas_max[op]);
-    end
-  end
-endtask
-
 // Deassert all command lines off the active edge (negedge contract).
 // Also clear i_data so no stale operand lingers on the bus between commands
 task automatic clear_cmd();
@@ -122,14 +89,11 @@ endtask
 //  Stimulus tasks, each issued at a quiet point
 
 task automatic enqueue(input logic [DATA_WIDTH-1:0] value);
-  int  t0;
-  bit  accepted;
   begin
     poll_settled();  // the DUT refuses commands while settling
     check_readies("before enqueue");
     // The MODEL decides whether there is room; o_write_ready is asserted against
     // that decision rather than consulted for it.
-    accepted = 0;
     if (ref_queue_size != `TB_CAPACITY) begin
       i_wrt  = 1;
       i_read = 0;
@@ -139,30 +103,24 @@ task automatic enqueue(input logic [DATA_WIDTH-1:0] value);
         ref_queue[ref_queue_size] = value;
         ref_queue_size++;
         rsort();
-        accepted = 1;
       end
     end else begin
       $display("Enqueue: model is full, skipping enqueue");
     end
-    t0 = cycle;
     @(posedge i_CLK);  // DUT captures the command here
     @(negedge i_CLK);  // release it off the edge
     clear_cmd();
     poll_settled();
     check_readies("after enqueue");
-    if (accepted) record(ENQUEUE, cycle - t0);
   end
 endtask
 
 task automatic dequeue();
-  int  t0;
-  bit  accepted;
   begin
     poll_settled();
     check_readies("before dequeue");
     // The MODEL decides whether there is data; o_read_ready is asserted against
     // that decision rather than consulted for it.
-    accepted = 0;
     if (ref_queue_size != 0) begin
       i_wrt  = 0;
       i_read = 1;
@@ -173,23 +131,19 @@ task automatic dequeue();
       end
       ref_queue[ref_queue_size-1] = '0;
       ref_queue_size--;
-      accepted = 1;
     end else begin
       $display("Dequeue: model is empty, skipping dequeue");
     end
-    t0 = cycle;
     @(posedge i_CLK);
     @(negedge i_CLK);
     clear_cmd();
     read_recovery();
     poll_settled();
     check_readies("after dequeue");
-    if (accepted) record(DEQUEUE, cycle - t0);
   end
 endtask
 
 task automatic replace(input logic [DATA_WIDTH-1:0] value);
-  int t0;
   begin
     poll_settled();
     check_readies("before replace");
@@ -205,14 +159,12 @@ task automatic replace(input logic [DATA_WIDTH-1:0] value);
       ref_queue[0] = value;
     end
     rsort();
-    t0 = cycle;
     @(posedge i_CLK);
     @(negedge i_CLK);
     clear_cmd();
     read_recovery();
     poll_settled();
     check_readies("after replace");
-    record(REPLACE, cycle - t0);
   end
 endtask
 
@@ -300,8 +252,7 @@ endtask
 // then drives. None of them holds valid waiting for ready, which is what an
 // ordinary master does. A DUT that derives BOTH readies from the command
 // inputs makes ready and valid unable to be high together: a master like this
-// deadlocks against it, and the polite tasks cannot see that at all. It also
-// inflates the reported minimum latency by one cycle.
+// deadlocks against it, and the polite tasks cannot see that at all.
 
 // Hold valid until the DUT raises ready, then let the transfer happen.
 // Ready is sampled at the negedge with valid still asserted, so a DUT that
