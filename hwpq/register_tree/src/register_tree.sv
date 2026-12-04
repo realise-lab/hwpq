@@ -2,7 +2,6 @@
 
 /*******************************************************************************
   Module Name: register_tree
-  Date: 2026/06/22
   Description: A register-based priority queue that preserves the heap
                property across a binary tree of registers, closely
                resembling a software heap. Enqueue searches for the leftmost
@@ -20,6 +19,12 @@
   Outputs: o_write_ready - High when the queue has room to accept a write
            o_read_ready - High when the queue holds data available to read
            o_data - Output data from the highest priority element
+  Constraints: QUEUE_SIZE must be 2^k - 1: it is also NODES_NEEDED, the
+               full-tree node count.
+               '0 is the empty slot and dequeue sentinel; all-ones is the
+               max-priority placeholder an ENQ_ENA=0 build resets into.
+               Neither is legal on i_data in either build, so the payload
+               alphabet is 2**DATA_WIDTH - 2 values everywhere.
 *******************************************************************************/
 
 module register_tree #(
@@ -113,7 +118,11 @@ module register_tree #(
   assign empty = (size <= 0);
   assign full = (size >= QUEUE_SIZE);
   assign o_write_ready = !full && can_accept;
-  assign o_read_ready  = !empty && head_valid;
+  // A replace-only build resets physically full of '1 placeholders with size==0, so
+  // !empty alone would claim data during the fill phase, before any placeholder is a
+  // real element. ENQ_ENA constant-folds the comparator away in enqueue-capable
+  // builds, which never seat a placeholder at the head.
+  assign o_read_ready  = !empty && head_valid && (ENQ_ENA || o_data != '1);
   assign o_data = queue[0];
 
   //----------------------------------------------------------------------
@@ -283,7 +292,7 @@ module register_tree #(
       next_size = (empty) ? size :
                   size - 1;
       3'b001:
-      next_size = (o_data == '1 && !ENQ_ENA)    ? size+1 : //special case since reset fills up the pq with highest prio item
+      next_size = (o_data == '1 && !ENQ_ENA)    ? size+1 : // replacing a reset placeholder grows size
                   (size == '0 && i_data != '0) ? size+1 :
                   (size != '0 && i_data == '0) ? size-1 :
                    size;
@@ -326,9 +335,6 @@ module register_tree #(
   // Data-adaptive alternatives (release earlier, but put a cone on the critical
   // path). O(1) root-local is sound only without enqueue (a climber can outrank
   // the root while hidden below it); O(N) invariant covers enqueue too.
-  //
-  // this extends the critical path but ultimately allows more ops per cycle - likely queue size dependent,
-  // and i only ran one before+after synth. the tb did take fewer cycles witht this though. 
   //
   //   assign head_valid = (NODES_NEEDED < 2 || queue[0] >= queue[1]) &&
   //                       (NODES_NEEDED < 3 || queue[0] >= queue[2]);  // !ENQ_ENA
