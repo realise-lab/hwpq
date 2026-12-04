@@ -54,8 +54,10 @@ task automatic poll_settled();
       @(negedge i_CLK);
       guard++;
       if (guard > SETTLE_TIMEOUT) begin
-        $fatal(1, "poll_settled: readies never matched the model after %0d cycles (o_write_ready=%0b o_read_ready=%0b, model %0d of %0d)",
+        error_count++;
+        $error("poll_settled: readies never matched the model after %0d cycles (o_write_ready=%0b o_read_ready=%0b, model %0d of %0d)",
                SETTLE_TIMEOUT, o_write_ready, o_read_ready, ref_queue_size, `TB_CAPACITY);
+        end_run();
       end
     end
   end
@@ -63,8 +65,10 @@ task automatic poll_settled();
     @(negedge i_CLK);
     guard++;
     if (guard > SETTLE_TIMEOUT) begin
-      $fatal(1, "poll_settled: DUT never settled after %0d cycles (o_write_ready=%0b o_read_ready=%0b)",
+      error_count++;
+      $error("poll_settled: DUT never settled after %0d cycles (o_write_ready=%0b o_read_ready=%0b)",
              SETTLE_TIMEOUT, o_write_ready, o_read_ready);
+      end_run();
     end
   end
 endtask
@@ -331,9 +335,12 @@ task automatic master_op(input operation_t op, input logic [DATA_WIDTH-1:0] valu
       if (!ready) begin
         @(negedge i_CLK);
         guard++;
-        if (guard > SETTLE_TIMEOUT)
-          $fatal(1, "master_op: DUT never raised ready with valid held (op=%0d, o_write_ready=%0b o_read_ready=%0b): a ready derived from the request deadlocks a conventional master",
+        if (guard > SETTLE_TIMEOUT) begin
+          error_count++;
+          $error("master_op: DUT never raised ready with valid held (op=%0d, o_write_ready=%0b o_read_ready=%0b): a ready derived from the request deadlocks a conventional master",
                  op, o_write_ready, o_read_ready);
+          end_run();
+        end
       end
     end
 

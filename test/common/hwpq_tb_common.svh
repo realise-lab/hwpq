@@ -39,12 +39,9 @@
       compares o_write_ready against fullness.
 
   HOW A RUN IS JUDGED PASS/FAIL:
-    run_sim.sh treats the simulator's exit status as the only pass signal, so a failing
-    run MUST end in $fatal: that is the one construct iverilog exits nonzero on.
-    $error alone does not: it prints, then $finish still exits 0 and the run reports PASS.
-    This body already does the right thing (errors accumulate in error_count, and the
-    final block turns a nonzero count into $fatal). Any standalone tb added alongside
-    these shims has to follow the same rule.
+    By the exit status. A failed check counts into error_count, and end_run(), the only way a
+    run ends, turns a nonzero count into $fatal. $error alone exits 0. end_run() also prints
+    RESULT: PASS or RESULT: FAIL as the last line, for a simulator that exits 0 after $fatal.
 
   KEY INVARIANTS:
     - Drive stimulus and poll `settled` on the NEGEDGE. Sampling in the same timestep
@@ -106,6 +103,19 @@ always #5 i_CLK <= ~i_CLK;
 int cycle = 0;
 always @(posedge i_CLK) if (i_RSTn) cycle <= cycle + 1;
 
+// The one way a run ends: the verdict line, then $finish on a pass or $fatal on a failure.
+task automatic end_run();
+  if (error_count == 0) begin
+    $display("\nTest completed!");
+    $display("RESULT: PASS");
+    $finish;
+  end else begin
+    $display("\n%0d error(s) detected during simulation.", error_count);
+    $display("RESULT: FAIL");
+    $fatal(1, "Test FAILED with %0d error(s).", error_count);
+  end
+endtask
+
 `include "tb_model.svh"
 `include "tb_checks.svh"
 `include "tb_driver.svh"
@@ -145,11 +155,5 @@ initial begin
 
   report_measurements();
 
-  if (error_count == 0) begin
-    $display("\nTest completed!");
-    $finish;
-  end else begin
-    $display("\n%0d error(s) detected during simulation.", error_count);
-    $fatal(1, "Test FAILED with %0d error(s).", error_count);
-  end
+  end_run();
 end
