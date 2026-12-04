@@ -97,12 +97,9 @@ task automatic test_enq_disabled();
     $display("\nInitializing by replace");
     for (int i = 0; i < QUEUE_SIZE; i++) begin
       random_value = rand_value();
-      ref_queue.push_back(random_value);
-      ref_queue_size++;
       replace_init(random_value);
+      model_replace(random_value);
     end
-    rsort();
-    fill_complete = 1;
     poll_settled();
 
     $display("\nTest Case 5: Dequeue Test (ENQ_ENA disabled)");
@@ -334,27 +331,15 @@ task automatic test_ready_valid_master();
       case (random_operation)
         ENQUEUE: begin
           master_op(ENQUEUE, random_value);
-          if (ENQ_ENA) begin
-            ref_queue[ref_queue_size] = random_value;
-            ref_queue_size++;
-            rsort();
-          end
+          if (ENQ_ENA) model_push(random_value);
         end
         DEQUEUE: begin
           master_op(DEQUEUE, random_value);
-          for (int k = 0; k < ref_queue_size - 1; k++) ref_queue[k] = ref_queue[k+1];
-          ref_queue[ref_queue_size-1] = '0;
-          ref_queue_size--;
+          model_pop();
         end
         REPLACE: begin
           master_op(REPLACE, random_value);
-          if (ref_queue_size == 0) begin
-            ref_queue[ref_queue_size] = random_value;
-            ref_queue_size++;
-          end else begin
-            ref_queue[0] = random_value;
-          end
-          rsort();
+          model_replace(random_value);
         end
       endcase
 
@@ -421,13 +406,8 @@ task automatic read_then_write(input logic rep, input logic [DATA_WIDTH-1:0] rv,
     i_wrt  = rep;
     i_read = 1;
     i_data = rv;
-    if (rep) begin
-      ref_queue[0] = rv;
-    end else begin
-      for (int i = 0; i < ref_queue_size - 1; i++) ref_queue[i] = ref_queue[i+1];
-      ref_queue[ref_queue_size-1] = '0;
-      ref_queue_size--;
-    end
+    if (rep) model_replace(rv);
+    else     model_pop();
     @(posedge i_CLK);
     @(negedge i_CLK);
     i_wrt  = 1;
@@ -436,9 +416,7 @@ task automatic read_then_write(input logic rep, input logic [DATA_WIDTH-1:0] rv,
     #1;
     assert (o_write_ready)
     else begin error_count++; $error("Read recovery: write refused in the cycle after a read"); end
-    ref_queue[ref_queue_size] = wv;
-    ref_queue_size++;
-    rsort();
+    model_push(wv);
     @(posedge i_CLK);
     @(negedge i_CLK);
     clear_cmd();

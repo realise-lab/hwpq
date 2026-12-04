@@ -48,7 +48,7 @@ localparam int SETTLE_TIMEOUT = 10000;
 task automatic poll_settled();
   int guard;
   guard = 0;
-  if (fill_complete) begin
+  if (fill_complete()) begin
     while (!readies_exact()) begin
       check_readies_honest("stalled");
       @(negedge i_CLK);
@@ -99,11 +99,7 @@ task automatic enqueue(input logic [DATA_WIDTH-1:0] value);
       i_read = 0;
       i_data = value;
       // ENQ_ENA=0 DUTs ignore the enqueue, so the model must not change either.
-      if (ENQ_ENA) begin
-        ref_queue[ref_queue_size] = value;
-        ref_queue_size++;
-        rsort();
-      end
+      if (ENQ_ENA) model_push(value);
     end else begin
       $display("Enqueue: model is full, skipping enqueue");
     end
@@ -125,12 +121,7 @@ task automatic dequeue();
       i_wrt  = 0;
       i_read = 1;
       i_data = 0;
-
-      for (int i = 0; i < ref_queue_size - 1; i++) begin
-        ref_queue[i] = ref_queue[i+1];
-      end
-      ref_queue[ref_queue_size-1] = '0;
-      ref_queue_size--;
+      model_pop();
     end else begin
       $display("Dequeue: model is empty, skipping dequeue");
     end
@@ -150,15 +141,8 @@ task automatic replace(input logic [DATA_WIDTH-1:0] value);
     i_wrt  = 1;
     i_read = 1;
     i_data = value;
-    if (ref_queue_size == 0) begin
-      // Empty queue: replace degenerates to an insert. Decided by the model, not
-      // by o_read_ready.
-      ref_queue[ref_queue_size] = value;
-      ref_queue_size++;
-    end else begin
-      ref_queue[0] = value;
-    end
-    rsort();
+    // Decided by the model, not by o_read_ready: on an empty queue a replace is an insert.
+    model_replace(value);
     @(posedge i_CLK);
     @(negedge i_CLK);
     clear_cmd();
@@ -192,9 +176,6 @@ task automatic apply_reset();
     i_RSTn = 1;
     @(posedge i_CLK);
     @(negedge i_CLK);  // enter the negedge contract before any poll
-    // An ENQ_ENA=0 DUT comes back physically full of placeholders, so the
-    // readies-vs-model check is out of force until the fill completes.
-    fill_complete = ENQ_ENA;
   end
 endtask
 
@@ -210,13 +191,10 @@ task automatic refill_after_reset();
       if (ENQ_ENA) begin
         enqueue(random_value);
       end else begin
-        ref_queue.push_back(random_value);
-        ref_queue_size++;
         replace_init(random_value);
+        model_replace(random_value);
       end
     end
-    rsort();
-    fill_complete = 1;
     poll_settled();
   end
 endtask

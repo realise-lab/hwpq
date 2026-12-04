@@ -3,12 +3,14 @@
 logic [DATA_WIDTH-1:0] ref_queue [$:QUEUE_SIZE-1];
 int                    ref_queue_size = 0;
 
-// Is the readies-vs-model check in force? An ENQ_ENA=0 DUT boots physically full
-// of '1 placeholders while size resets to 0, and o_read_ready is gated on the
-// head not being one, so !o_read_ready and a non-empty model coexist legitimately
-// until the fill completes. Formal scopes the same window with ASSUME_FILL_FIRST.
-// Enqueue-capable builds never seat a placeholder, so it is always set.
-bit fill_complete = 0;
+// '1 placeholders still resident. An ENQ_ENA=0 DUT boots physically full of them while logically
+// empty; each replace evicts one, and o_read_ready stays low while any remain, gated on the head.
+int placeholders = ENQ_ENA ? 0 : QUEUE_SIZE;
+
+// The readies are checked against the model only once no placeholder is resident.
+function automatic bit fill_complete();
+  return placeholders == 0;
+endfunction
 
 logic [DATA_WIDTH-1:0] ref_queue_prev [$:QUEUE_SIZE-1];
 int                    ref_queue_prev_size = 0;
@@ -34,5 +36,26 @@ task automatic model_reset();
   begin
     ref_queue      = {};
     ref_queue_size = 0;
+    placeholders   = ENQ_ENA ? 0 : QUEUE_SIZE;
   end
+endtask
+
+task automatic model_push(input logic [DATA_WIDTH-1:0] value);
+  ref_queue[ref_queue_size] = value;
+  ref_queue_size++;
+  rsort();
+endtask
+
+task automatic model_pop();
+  for (int i = 0; i < ref_queue_size - 1; i++) ref_queue[i] = ref_queue[i+1];
+  ref_queue[ref_queue_size-1] = '0;
+  ref_queue_size--;
+endtask
+
+// Pop the head and push the value. The head is a placeholder while any remain, and on an empty
+// queue there is nothing to pop, so both of those cases are a plain insert.
+task automatic model_replace(input logic [DATA_WIDTH-1:0] value);
+  if (placeholders > 0) placeholders--;
+  else if (ref_queue_size > 0) model_pop();
+  model_push(value);
 endtask

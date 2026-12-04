@@ -30,7 +30,7 @@ task automatic check_readies(input string where);
     // formal proves exactly this for the tree family: a_timer_is_sound in
     // formal/spec/hwpq_tree_aux.sv establishes head_valid |-> heap_holds.
     `TB_CHECK_INTERNAL
-    if (fill_complete) begin
+    if (fill_complete()) begin
       assert (o_read_ready == (ref_queue_size != 0))
       else begin error_count++; $error("Readies (%s): o_read_ready=%0b but the model holds %0d element(s)",
                                        where, o_read_ready, ref_queue_size); end
