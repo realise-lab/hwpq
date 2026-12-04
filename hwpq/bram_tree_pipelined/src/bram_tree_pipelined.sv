@@ -1,6 +1,5 @@
 /*******************************************************************************
   Module Name: bram_tree_pipelined
-  Date: 2026/06/23
   Description: A pipelined priority queue implementation using a binary max-heap
                structure stored in block RAM, with the top few levels
                kept in registers. Supports enqueue, dequeue, and replace
@@ -13,9 +12,13 @@
           i_wrt - Write/insert command (enqueue operation)
           i_read - Read/pop command (dequeue operation)
           i_data - Input data to be inserted (or used for replace)
-Outputs:    o_write_ready - High when the queue has room to accept a write
-            o_read_ready - High when the queue holds data available to read
-            o_data - Output data from the highest priority element
+  Outputs: o_write_ready - High when the queue has room to accept a write
+           o_read_ready - High when the queue holds data available to read
+           o_data - Output data from the highest priority element
+  Constraints: QUEUE_SIZE must be 2^k - 1, the full-tree node count.
+               '0 and all-ones are reserved payloads, never legal on i_data.
+               Reset leaves the queue physically full of all-ones placeholders
+               while queue_size reports 0, so the queue never advertises full.
 *******************************************************************************/
 
 module bram_tree_pipelined #(
@@ -93,6 +96,17 @@ module bram_tree_pipelined #(
   logic sift_done, next_sift_done;  // whole walk finished - may accept a command
   logic root_done, next_root_done;  // root written back - o_data is trustworthy
   logic cmd_dequeue, cmd_replace;
+  logic accept_ok;                  // quiescent and initialised: may take a command
+  logic head_servable;              // the root holds data, not a placeholder
+
+  // The BRAMs have no reset port, and the `initial` block in rams_tdp_rf_rf.sv is
+  // simulation-only: synthesis takes it as a power-up value only. The fill
+  // sequencer below re-establishes the all-ones placeholder fill on every reset.
+  // FILL_LAST is one past the last address because addr/din/we are registered, so
+  // the write issued at NODES_NEEDED-1 does not commit until the cycle after.
+  localparam integer FILL_LAST = NODES_NEEDED + 1;
+  logic filling;
+  logic [$clog2(FILL_LAST+1)-1:0] fill_cnt;
   logic [DATA_WIDTH-1:0] cmd_data;   // command payload latched at accept
 
   // integers for iteration
@@ -165,6 +179,13 @@ module bram_tree_pipelined #(
 
   always_comb begin : fsm_comb
     next_state = IDLE;  // default next state, latch preventing
+    // Parked during the reset fill. IDLE otherwise advances to READ_MEM
+    // unconditionally, so without this guard the walk would free-run with no
+    // command outstanding, driving the comparator from memory mid-sweep and
+    // writing that result over the fill.
+    if (filling) begin
+      next_state = IDLE;
+    end else begin
     case (state)
       IDLE: begin
         next_state = READ_MEM;
@@ -223,6 +244,7 @@ module bram_tree_pipelined #(
         next_state = IDLE;
       end
     endcase
+    end
   end
 
   //-------------------------------------------------------------------------
@@ -296,8 +318,14 @@ module bram_tree_pipelined #(
           next_addr_b[2] = 2 * parent_idx + 1;
         end else if (parent_lvl > 'd1) begin
           next_addr_a[parent_lvl]   = parent_idx;
-          next_addr_a[parent_lvl+1] = 2 * parent_idx;
-          next_addr_b[parent_lvl+1] = 2 * parent_idx + 1;
+          // The per-level arrays are [2:TREE_DEPTH-1], so [parent_lvl+1] is out
+          // of range at the deepest level, where there are no children to
+          // address anyway. Simulation discarded these writes silently; the
+          // guard says so.
+          if (parent_lvl < TREE_DEPTH - 1) begin
+            next_addr_a[parent_lvl+1] = 2 * parent_idx;
+            next_addr_b[parent_lvl+1] = 2 * parent_idx + 1;
+          end
         end
       end
 
@@ -312,8 +340,18 @@ module bram_tree_pipelined #(
           next_comp_right_child_in = dout_b[2];
         end else if (parent_lvl > 'd1) begin
           next_comp_parent_in = dout_a[parent_lvl];
-          next_comp_left_child_in = dout_a[parent_lvl+1];
-          next_comp_right_child_in = dout_b[parent_lvl+1];
+          // At the deepest level there are no children and dout_*[parent_lvl+1]
+          // is out of range, returning X. Every downstream compare then went X,
+          // no branch was taken, and the walk terminated by accident. Feeding
+          // the minimum makes that same outcome explicit and well defined: the
+          // parent outranks both absent children, so no swap is possible.
+          if (parent_lvl < TREE_DEPTH - 1) begin
+            next_comp_left_child_in = dout_a[parent_lvl+1];
+            next_comp_right_child_in = dout_b[parent_lvl+1];
+          end else begin
+            next_comp_left_child_in = '0;
+            next_comp_right_child_in = '0;
+          end
         end
       end
 
@@ -352,8 +390,12 @@ module bram_tree_pipelined #(
           next_we_b[2] = 1'b1;
         end else if (parent_lvl > 'd1) begin
           next_din_a[parent_lvl]   = comp_parent_out;
-          next_din_a[parent_lvl+1] = comp_left_child_out;
-          next_din_b[parent_lvl+1] = comp_right_child_out;
+          // The write ENABLES for the deepest level are already cleared below;
+          // these data assignments were not, and index out of range there.
+          if (parent_lvl < TREE_DEPTH - 1) begin
+            next_din_a[parent_lvl+1] = comp_left_child_out;
+            next_din_b[parent_lvl+1] = comp_right_child_out;
+          end
           // find where the next parent index is
           if (comp_left_child_out != comp_left_child_in) begin
             next_parent_lvl = parent_lvl + 1;
@@ -397,6 +439,22 @@ module bram_tree_pipelined #(
       default: begin
       end
     endcase
+
+    // The fill overrides the walk's port driving. It cannot collide with it: no
+    // command is accepted while `filling`, so no walk is in flight.
+    if (filling) begin
+      next_parent_lvl = '0;
+      next_parent_idx = '0;
+      next_level_0    = '1;
+      next_level_1[0] = '1;
+      next_level_1[1] = '1;
+      for (lvl_comb = 2; lvl_comb < TREE_DEPTH; lvl_comb++) begin
+        next_addr_a[lvl_comb] = fill_cnt[ADDRESS_WIDTH:0];
+        next_din_a[lvl_comb]  = '1;
+        next_we_a[lvl_comb]   = (fill_cnt < NODES_NEEDED[$bits(fill_cnt)-1:0]);
+        next_we_b[lvl_comb]   = 1'b0;
+      end
+    end
   end
 
   //-------------------------------------------------------------------------
@@ -410,17 +468,21 @@ module bram_tree_pipelined #(
     end
   end
 
-  // There is deliberately no enqueue branch: this module has no enqueue path in the FSM at all.
-  // The counter used to increment on (i_wrt && !i_read) so a master driving i_wrt alone bumped queue_size with no data ever
-  // inserted, over-reporting occupancy
+  // No enqueue branch: this module has no enqueue path in the FSM. Counting
+  // (i_wrt && !i_read) here would let a master driving i_wrt alone bump queue_size
+  // with nothing ever inserted, over-reporting occupancy.
   always_comb begin : queue_size_comb
     next_queue_size = queue_size;
     if (cmd_dequeue) begin
       next_queue_size = queue_size - 1; // cmd_dequeue is gated on !empty so this cannot underflow
     end else if (cmd_replace) begin
-      if (o_data == '1) begin //special case for following a reset, we need to replace all the values in
+      // o_data == '1 means the root still holds a placeholder. That is normally the
+      // fill phase, but the root can hold one while the queue is already occupied,
+      // so the queue_size < QUEUE_SIZE guard is load-bearing: without it a replace
+      // in that state would count an insert the queue has no room for.
+      if (o_data == '1 && queue_size < QUEUE_SIZE) begin
         next_queue_size = queue_size + 1;
-      end else if (queue_size == 0 && i_data != 0) begin  // this would be a special case for replace, function as enqueue
+      end else if (queue_size == 0 && i_data != 0) begin  // replace on empty acts as enqueue
         next_queue_size = queue_size + 1;
       end else begin
         next_queue_size = queue_size;
@@ -428,13 +490,28 @@ module bram_tree_pipelined #(
     end
   end
 
+  //-------------------------------------------------------------------------
+  // Reset fill sequencer
+  //-------------------------------------------------------------------------
+  // Runs after every reset, not just the first. No command is accepted while it
+  // runs, so it cannot race the sift walk.
+  always_ff @(posedge i_CLK or negedge i_RSTn) begin : fill_seq
+    if (!i_RSTn) begin
+      filling  <= 1'b1;
+      fill_cnt <= '0;
+    end else if (filling) begin
+      if (fill_cnt == FILL_LAST[$bits(fill_cnt)-1:0]) filling <= 1'b0;
+      else                                            fill_cnt <= fill_cnt + 1'b1;
+    end
+  end
+
   // Sift-down completion detector
   
-  //   root_done -- the root compare-swap has been written back, so level_0 now
+  //   root_done: the root compare-swap has been written back, so level_0 now
   //                holds the true maximum.  o_data is trustworthy from here,
   //                even though the walk may still be sifting deeper down.
 
-  //   sift_done -- the whole walk terminated.  Only now may a new command be
+  //   sift_done: the whole walk terminated.  Only now may a new command be
   //                accepted; one arriving earlier abandons the walk part-way
   //                down and leaves the heap broken.
   
@@ -462,12 +539,28 @@ module bram_tree_pipelined #(
     end
   end
 
-  assign cmd_dequeue = !i_wrt && i_read && sift_done && (queue_size != 0);
-  assign cmd_replace = i_wrt && i_read && sift_done;
+  // "May accept a command": quiescent AND past the reset fill. One notion, used by
+  // both the ready ports and the command decode, so the two cannot drift apart.
+  assign accept_ok = sift_done && !filling;
 
-  // The replace state does not execute until the cycle after the command is accepted, so sampling i_data there would read
-  // whatever the master happens to be driving one cycle later.  Every other queue in this repo captures i_data in the same cycle, 
-  // so latching the value here makes this module honor the same contract, and needs no special behavious from master
+  // Head-sentinel gate, the same containment the four register architectures
+  // carry: this queue boots physically full of all-ones placeholders while
+  // queue_size reports 0, so during the fill phase the root can hold a
+  // placeholder the queue must not hand out as data.
+  //
+  // The term is on the COMMAND as well as on the port. Gating the port alone
+  // would leave cmd_dequeue accepting a dequeue that o_read_ready does not
+  // advertise, so a contract-violating dequeue becomes inert instead of
+  // corrupting the size accounting.
+  assign head_servable = (level_0 != '1);
+
+  assign cmd_dequeue = !i_wrt && i_read && accept_ok && (queue_size != 0) && head_servable;
+  assign cmd_replace = i_wrt && i_read && accept_ok;
+
+  // The replace state does not execute until the cycle after the command is
+  // accepted, so sampling i_data there would read whatever the master drives one
+  // cycle later. Latching the value here matches every other queue in this repo,
+  // which captures i_data in the accept cycle.
   always_ff @(posedge i_CLK or negedge i_RSTn) begin : cmd_data_seq
     if (!i_RSTn) begin
       cmd_data <= '0;
@@ -479,8 +572,16 @@ module bram_tree_pipelined #(
   //-------------------------------------------------------------------------
   // Assignments for status and output.
   //-------------------------------------------------------------------------
-  assign o_write_ready = sift_done;
-  assign o_read_ready  = !(queue_size == 0) && root_done;
+  assign o_write_ready = accept_ok;
+  // root_done rises on the ROOT write-back, the first step of the walk; sift_done
+  // only when the walk terminates, up to TREE_DEPTH-1 levels and ~4 cycles per
+  // level later. Gating on root_done alone would advertise a dequeue that
+  // cmd_dequeue (gated on sift_done) would then silently discard.
+  //
+  // Gating on sift_done costs nothing: no command could be accepted inside that
+  // window anyway. The only thing lost is an early data-valid hint, and the
+  // six-port interface gives no way for a caller to consume one.
+  assign o_read_ready  = !(queue_size == 0) && accept_ok && head_servable;
   assign o_data  = level_0;
 
 endmodule
