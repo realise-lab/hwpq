@@ -1,5 +1,21 @@
 // Stimulus for the shared testbench: payload values, commands, settling, and reset.
 
+// Every random draw comes from this xorshift, seeded by +seed=<n>, so a seed replays the same run
+// on any simulator.
+int unsigned rng = 32'h2545_f491;
+
+function automatic int unsigned rand32();
+  rng ^= rng << 13;
+  rng ^= rng >> 17;
+  rng ^= rng << 5;
+  return rng;
+endfunction
+
+// Uniform over lo..hi inclusive.
+function automatic int rand_range(input int lo, input int hi);
+  return lo + int'(rand32() % (hi - lo + 1));
+endfunction
+
 // Payload alphabet.
 //
 // Values span the full width, mixing three shapes so every comparator bit decides some
@@ -14,11 +30,11 @@ bit narrow_alphabet = 0;
 
 function automatic logic [DATA_WIDTH-1:0] rand_value();
   logic [DATA_WIDTH-1:0] v;
-  if (narrow_alphabet) return DATA_WIDTH'($urandom_range(1, 3));
-  for (int i = 0; i < DATA_WIDTH; i++) v[i] = $urandom_range(0, 1);
-  case ($urandom_range(0, 2))
+  if (narrow_alphabet) return DATA_WIDTH'(rand_range(1, 3));
+  for (int i = 0; i < DATA_WIDTH; i++) v[i] = rand_range(0, 1);
+  case (rand_range(0, 2))
     0: ;
-    1: v = DATA_WIDTH'($urandom_range(1, 1023));
+    1: v = DATA_WIDTH'(rand_range(1, 1023));
     default: v = ({(DATA_WIDTH + 3) / 4{4'b1010}} & ~DATA_WIDTH'(1023)) | (v & DATA_WIDTH'(1023));
   endcase
   return (v == '0 || v == '1) ? DATA_WIDTH'(1) : v;

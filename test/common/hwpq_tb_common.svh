@@ -112,6 +112,11 @@ always @(posedge i_CLK) if (i_RSTn) cycle <= cycle + 1;
 `include "tb_tests.svh"
 
 initial begin
+  int unsigned seed;
+  seed = 0;
+  void'($value$plusargs("seed=%d", seed));
+  rng = (rng ^ seed) == 0 ? rng : rng ^ seed;  // xorshift never leaves 0
+  $display("seed=%0d", seed);
   i_CLK  = 0;
   i_wrt  = 0;
   i_read = 0;

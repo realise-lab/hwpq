@@ -62,7 +62,7 @@ task automatic test_enq_enabled();
       // Periodic full-sequence check, so the stress loop is not judged on the
       // head alone for its whole length.
       if (i == stress_test_iters / 2) drain_compare_refill("mid-stress, ENQ_ENA=1");
-      random_operation = $urandom_range(1, 3);
+      random_operation = rand_range(1, 3);
       case (random_operation)
         ENQUEUE: begin
           random_value = rand_value();
@@ -159,7 +159,7 @@ task automatic test_enq_disabled();
     $display("\nTest Case 8: Stress Test (ENQ_ENA disabled)");
     for (int i = 0; i < stress_test_iters; i++) begin
       if (i == stress_test_iters / 2) drain_compare_refill("mid-stress, ENQ_ENA=0");
-      random_operation = $urandom_range(2, 3);
+      random_operation = rand_range(2, 3);
       case (random_operation)
         DEQUEUE: begin
           dequeue();
@@ -280,7 +280,7 @@ task automatic test_narrow_alphabet();
     refill_after_reset();
 
     for (int i = 0; i < stress_test_iters; i++) begin
-      random_operation = ENQ_ENA ? $urandom_range(1, 3) : $urandom_range(2, 3);
+      random_operation = ENQ_ENA ? rand_range(1, 3) : rand_range(2, 3);
       case (random_operation)
         ENQUEUE: begin
           enqueue(rand_value());
@@ -326,7 +326,7 @@ task automatic test_ready_valid_master();
 
     for (int i = 0; i < stress_test_iters; i++) begin
       // The model decides which command is legal, as everywhere else.
-      random_operation = ENQ_ENA ? $urandom_range(1, 3) : $urandom_range(2, 3);
+      random_operation = ENQ_ENA ? rand_range(1, 3) : rand_range(2, 3);
       if (random_operation == ENQUEUE && ref_queue_size == `TB_CAPACITY) random_operation = REPLACE;
       if (random_operation == DEQUEUE && ref_queue_size == 0)            random_operation = REPLACE;
 
@@ -458,10 +458,10 @@ task automatic test_read_recovery();
     for (int i = 0; i < 20 * stress_test_iters; i++) begin
       if (ref_queue_size == 0)
         enqueue(rand_value());
-      else if ($urandom_range(0, 3) == 0)
+      else if (rand_range(0, 3) == 0)
         dequeue();
       else
-        read_then_write(ref_queue_size != `TB_CAPACITY && $urandom_range(0, 1),
+        read_then_write(ref_queue_size != `TB_CAPACITY && rand_range(0, 1),
                         rand_value(), rand_value());
     end
     drain_and_compare("read recovery");
