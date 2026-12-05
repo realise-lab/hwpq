@@ -1,8 +1,8 @@
 # Formal verification suite for HWPQ
 
 One interface-only specification binds unchanged to every architecture in the
-library, so adding a design to the suite costs two short files. Seven
-architectures are proved across thirteen configurations.
+library, so adding a design to the suite costs two short files. Eight
+architectures are proved across fifteen configurations.
 
 This document is the manual: how to run the suite, what a module must do to be
 provable by it, and how to add one. What the suite found, and the justification
@@ -16,6 +16,11 @@ command is accepted only when the matching ready is high, occupancy tracks the
 commands actually accepted, the head is the maximum resident element, and no
 element is lost or duplicated. White-box addenda add per-module claims the
 interface cannot see.
+
+The hybrid is proved in two halves that share `spec/hybrid_tree_contract.sv`.
+`bram_tree_for_hybrid` proves the hybrid's tree meets the contract, and
+`hybrid_systolic_heap_standin` proves the hybrid over stand-in trees that assume it.
+Both run at the same tree size, so together they cover the whole design.
 
 It does not prove throughput, timing, area, or anything about `hybrid_tree`,
 which is outside both the simulation suite and formal scope. Proofs run at small
@@ -60,7 +65,7 @@ Everything a run generates goes to
 | `bind/*.sv` | per-module bind plus reset harness |
 | `spec/hwpq_spec.sv` | the portable specification |
 | `spec/hwpq_*_aux.sv` | white-box addenda |
-| `backend/` | the eleven-proc backend contract |
+| `backend/` | the thirteen-proc backend contract |
 | `tools/regress.sh` | mutation sweep and baseline driver |
 | `tools/smoke.sh` | licence-free harness check |
 
@@ -78,15 +83,16 @@ i_CLK, i_RSTn, i_wrt, i_read, i_data  ->  o_write_ready, o_read_ready, o_data
 
 `10` enqueue (only when `ENQ_ENA=1`), `01` dequeue, `11` replace.
 
-**`settled`.** `o_write_ready || o_read_ready`. An idle queue cannot be both full
-and empty, so at least one ready is high; sequential designs drop both while an
-operation is in flight. Gate on `settled`, never on either ready alone — replace
-needs neither space nor data, only quiescence.
+**Readies.** Each command waits on its own ready: enqueue on `o_write_ready`, dequeue and
+replace on `o_read_ready`. A replace on an empty queue waits on `o_write_ready` and inserts; a
+replace-only build takes a replace on either ready. Either ready
+may drop alone while the DUT is busy, and a refused command has no effect. A high ready is
+honest, and both are exact once the caller has been quiet for `MAX_SETTLE` cycles; a stream
+of commands may hold one low. `settled` (`o_write_ready || o_read_ready`) is low only while
+both are.
 
 **Readies depend on state only.** A ready that is ANDed with `!(i_wrt || i_read)`
-deadlocks a master that holds a command valid until ready, and makes the
-no-command-while-busy assumption self-nullifying, which proves everything
-vacuously.
+deadlocks a master that holds a command valid until ready.
 
 **Reserved sentinels.** `'0` is the empty slot and the dequeue mechanism.
 All-ones is the max-priority placeholder a replace-only build resets into.
@@ -107,10 +113,8 @@ Configuration is entirely through bind parameters:
 | `HAS_BUSY` | do both readies drop mid-operation |
 | `HAS_FULL` | does `!o_write_ready` mean full, or only busy |
 | `CAPACITY` | how many elements the DUT actually holds |
-| `MAX_SETTLE` | worst-case cycles back to a commandable state |
-| `NO_CMD_WHILE_BUSY` | assume no command arrives while busy |
+| `MAX_SETTLE` | worst-case cycles a quiet DUT takes to make both readies exact |
 | `ASSUME_FILL_FIRST` | assume a replace-only queue is filled before any read |
-| `ASSUME_ENQ_WHEN_WREADY` | assume the caller enqueues only when ready is high |
 
 Pass `MAX_SETTLE` from the DUT's own localparam where one exists, so it tracks
 `QUEUE_SIZE`. Where no such localparam exists the value is hand-derived and does
@@ -128,7 +132,9 @@ everything vacuously with a fully green table.
    tool holds the declared reset inactive after init, so declaring a separate
    init reset keeps the DUT's `i_RSTn` free for mid-operation resets.
 2. Write `config/<module>.cfg`. Keys: `source`, `top`, `param`, `clock`,
-   `reset`, `module`, `allow_bounded`, `expect_cex`, `expect_cex_ungated`.
+   `reset`, `module`, `allow_bounded`, `expect_cex`, `expect_cex_ungated`, and
+   `helper` for a stage of white-box asserts to prove first and then assume;
+   stages run in config order.
 3. Run `--selftest`, then the proof.
 4. If the module keeps internal state the interface does not determine, add a
    white-box addendum and a second bind.

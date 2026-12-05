@@ -1,7 +1,7 @@
 # The formal backend contract
 
 `formal/verdict.tcl` and `formal/drive.tcl` contain no tool-specific commands.
-Everything that talks to a formal tool goes through eleven procs in the
+Everything that talks to a formal tool goes through thirteen procs in the
 `backend::` namespace, defined by one file per tool:
 
     formal/backend/<name>.tcl     the Tcl procs, sourced inside the tool
@@ -46,14 +46,21 @@ Prove and classify, called by `verdict.tcl`:
 |---|---|---|
 | `backend::elab_errors` | — | integer count of elaboration errors |
 | `backend::prove_all` | — | — |
+| `backend::prove_list` | `props` | — |
+| `backend::assume_proven` | `props` | — |
 | `backend::property_list` | `type statuses` | list of property names |
 | `backend::design_info` | `kind` | list; `{}` means clean |
 | `backend::assumption_status` | — | — (error if unsupported) |
 | `backend::report` | `outdir name` | — |
 
 `type` is `assert` or `cover`. `statuses` is a list of spellings to match, so a
-rename in one tool release cannot silently drop a whole failure category.
-`kind` is currently only `multiple_driven`.
+rename in one tool release cannot silently drop a whole failure category; an assert not yet
+proved must match `unprocessed` or, once a proof has run, `undetermined`.
+`props` is a list of full property names. `assume_proven` makes proven asserts assumptions for
+every later proof, and they still report as proven asserts.
+`kind` is `multiple_driven` or `blackbox`: signals with more than one driver, and instances
+whose outputs the tool leaves free, including operators it black-boxes on its own. A backend
+should disable automatic black-boxing at elaboration.
 
 Property names must be the full dotted path ending in the property's own name
 (`...u_spec.a_no_loss`). `verdict.tcl` matches expected counterexamples on the
@@ -69,7 +76,7 @@ an empty list.**
 list as a fact about the design. Conflating the two lets a multiple-driver
 query that silently returns nothing read as "this design is clean", with every
 property that then fails against invented memory contents escalated as a
-design defect. If your tool cannot answer `design_info multiple_driven`, raise
+design defect. If your tool cannot answer a `design_info` kind, raise
 an error — do not return `{}`.
 
 `backend::assumption_status` is the one exception: `verdict.tcl` catches its
@@ -78,7 +85,7 @@ set.
 
 ## Adding a backend
 
-Copy `stub.tcl` and `stub.sh`, and implement the eleven procs against your tool.
+Copy `stub.tcl` and `stub.sh`, and implement the thirteen procs against your tool.
 The shell half defines three functions:
 
     backend_available            0 if the tool is runnable here
