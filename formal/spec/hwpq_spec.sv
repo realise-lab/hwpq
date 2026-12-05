@@ -32,12 +32,9 @@ module hwpq_spec #(
     // 1 = sequential design; `settled` drops while an operation is in flight
     parameter bit HAS_BUSY = 1,
 
-    // Upper bound, in cycles, on how long the DUT may stay unsettled
+    // Quiet cycles after reset or an accepted command until both readies match the model; 0
+    // when they already match the next cycle. Must be tight: c_settle_tight checks it.
     parameter int MAX_SETTLE = 1,
-
-    // Applies am_no_cmd_while_busy, which hides any bug needing a command
-    // mid-operation. Set 0 for a second, ungated run.
-    parameter bit NO_CMD_WHILE_BUSY = 1,
 
     // Assume a replace-only queue is filled before anything is read from it -
     // the initialisation convention its callers are expected to follow. Hides
@@ -59,26 +56,7 @@ module hwpq_spec #(
     // differs: it splits the array into an input and an output buffer and must
     // keep two slots free for its shift network to move at all, so its real
     // capacity is QUEUE_SIZE-2.
-    parameter int CAPACITY = QUEUE_SIZE,
-
-    // Assume the caller only enqueues when o_write_ready is high.
-    //
-    // The occupancy and ordering models reconstruct "the DUT accepted this
-    // command" from the matching ready. That is EXACT for the register designs,
-    // which gate acceptance on the ready they advertise - but it is a premise
-    // about the DUT, not a fact about the interface: a DUT whose accept
-    // threshold and advertised ready threshold differ can accept a command the
-    // spec scores as refused, failing the ordering asserts on a spec bug rather
-    // than an RTL one.
-    //
-    // Setting this restores the premise by constraining the environment instead
-    // of the model: no enqueue unless the queue says it is ready. That is the
-    // convention the simulation harness already follows - hwpq_tb_common.svh
-    // gates enqueue() on o_write_ready.
-    //
-    // The contract, not the story: set it when a DUT accepts writes while
-    // !o_write_ready.
-    parameter bit ASSUME_ENQ_WHEN_WREADY = 1'b0
+    parameter int CAPACITY = QUEUE_SIZE
 ) (
     input var logic                  i_CLK,
     input var logic                  i_RSTn,
@@ -95,8 +73,7 @@ module hwpq_spec #(
   // the sequential designs drop both. Same wire the simulation harness uses
   wire settled = o_write_ready || o_read_ready;
 
-  // Command decode, straight off {i_wrt, i_read}. `replace` deliberately needs
-  // NEITHER ready - only quiescence - so it is never gated on one.
+  // Command decode, straight off {i_wrt, i_read}.
   wire cmd_enqueue = i_wrt && !i_read;
   wire cmd_dequeue = !i_wrt && i_read;
   wire cmd_replace = i_wrt && i_read;
@@ -109,21 +86,6 @@ module hwpq_spec #(
       i_data != '0 && i_data != '1);
 
   generate
-    // Guarded on HAS_BUSY as well as the parameter: with no busy state the
-    // antecedent is unsatisfiable, so this constrains nothing and only leaves
-    // an UNREACHABLE precondition cover behind.
-    if (HAS_BUSY && NO_CMD_WHILE_BUSY) begin : g_no_cmd_while_busy
-      am_no_cmd_while_busy : assume property (@(posedge i_CLK) disable iff (!i_RSTn)
-          !settled |-> !i_wrt && !i_read);
-    end
-
-    // See the parameter comment: makes the "acceptance == matching ready"
-    // premise true by construction for a DUT that does not honour it.
-    if (ENQ_ENA && ASSUME_ENQ_WHEN_WREADY) begin : g_enq_when_wready
-      am_enq_when_wready : assume property (@(posedge i_CLK) disable iff (!i_RSTn)
-          settled && cmd_enqueue |-> o_write_ready);
-    end
-
     // A replace-only build has no enqueue datapath, so a bare write is not a
     // command it has. Keeps the reachable command set honest.
     if (!ENQ_ENA) begin : g_replace_only
@@ -143,19 +105,10 @@ module hwpq_spec #(
           settled && o_read_ready |-> o_data != '1);
     end
 
-    // The initialisation convention, as an assumption: do not read from a
-    // replace-only queue until it has been filled once.
   endgenerate
 
 
   // Progress and handshake
-
-  // "At the first settled cycle at or after the next one, `cond` holds."
-  // Collapses back to |=> when `settled` is constant, so do NOT fork it per HAS_BUSY.
-  property p_at_next_settle(trigger, cond);
-    @(posedge i_CLK) disable iff (!i_RSTn)
-    trigger |=> (!settled)[*0:MAX_SETTLE] ##1 (settled && cond);
-  endproperty
 
   // PROGRESS: the DUT always returns to a commandable state within MAX_SETTLE.
   // Only meaningful with a busy state
@@ -165,25 +118,6 @@ module hwpq_spec #(
           !settled |-> ##[1:MAX_SETTLE] settled);
     end
   endgenerate
-
-  // A refused command has no effect: the ready does not flip. The replace
-  // command is excluded by construction: cmd_replace never appears in either
-  // trigger below, since replace needs no ready and is never refused on these
-  // grounds.
-  generate
-    // Needs both: the command has to exist, and !o_write_ready has to actually
-    // mean "full" rather than "busy" or the antecedent is unreachable.
-    // The third term: am_enq_when_wready forbids exactly this antecedent, so
-    // emitting the property under it would only leave an UNREACHABLE
-    // precondition cover - the same trap HAS_BUSY guards against above.
-    if (ENQ_ENA && HAS_FULL && !ASSUME_ENQ_WHEN_WREADY) begin : g_enq_handshake
-      a_no_enq_when_full : assert property (p_at_next_settle(
-          settled && !o_write_ready && cmd_enqueue, !o_write_ready));
-    end
-  endgenerate
-
-  a_no_deq_when_empty : assert property (p_at_next_settle(
-      settled && !o_read_ready && cmd_dequeue, !o_read_ready));
 
 
   // For a DUT with no busy state, `settled` is constant 1. Proves the bind
@@ -206,12 +140,33 @@ module hwpq_spec #(
   // Accepted commands
 
   // The DUTs gate acceptance internally on the matching ready, so the same
-  // decode reconstructs it from outside. `replace` needs neither ready, only
-  // quiescence. Everything below counts on these and nothing else.
+  // decode reconstructs it from outside. Either ready may drop alone while the DUT is busy, and
+  // a refused command must have no effect. Replace needs o_read_ready, or o_write_ready on an
+  // empty queue; a replace-only build takes it on either ready. Everything below counts on
+  // these and nothing else.
+
+  // One bit of headroom past CAPACITY so over-acceptance is observable
+  // instead of wrapping around into a legal-looking value.
+  localparam int OCC_W = $clog2(CAPACITY + 1) + 1;
+
+  logic [OCC_W-1:0] occ, occ_next;
+
+  wire rep_ready = ENQ_ENA ? (o_read_ready || (occ == 0 && o_write_ready)) : settled;
 
   wire acc_enq = settled && ENQ_ENA && cmd_enqueue && o_write_ready;
   wire acc_deq = settled && cmd_dequeue && o_read_ready;
-  wire acc_rep = settled && cmd_replace;
+  wire acc_rep = cmd_replace && rep_ready;
+
+  // Consecutive cycles with no accepted command, saturating. A queue that has been quiet for
+  // MAX_SETTLE cycles must have finished its work; a stream of commands may delay that.
+  localparam int QW = $clog2(MAX_SETTLE + 1) + 1;
+  logic [QW-1:0] quiet_cnt;
+  always_ff @(posedge i_CLK or negedge i_RSTn) begin
+    if (!i_RSTn) quiet_cnt <= '0;
+    else if (acc_enq || acc_deq || acc_rep) quiet_cnt <= '0;
+    else if (quiet_cnt < QW'(MAX_SETTLE)) quiet_cnt <= quiet_cnt + QW'(1);
+  end
+  wire quiet = quiet_cnt == QW'(MAX_SETTLE);
 
   // Does the head hold a real element, as opposed to a padding '0 or one of the
   // all-ones placeholders an ENQ_ENA=0 build resets into. Both sentinels are
@@ -225,12 +180,6 @@ module hwpq_spec #(
   // How many elements the spec believes are resident, from accepted commands
   // alone, checked against what the DUT advertises. Catches over-acceptance at
   // the moment it happens, and catches a DUT that refuses work while it still has room.
-
-  // One bit of headroom past QUEUE_SIZE so over-acceptance is observable
-  // instead of wrapping around into a legal-looking value.
-  localparam int OCC_W = $clog2(CAPACITY + 1) + 1;
-
-  logic [OCC_W-1:0] occ, occ_next;
 
   always_comb begin
     occ_next = occ;
@@ -252,11 +201,8 @@ module hwpq_spec #(
   logic filled_once;
   always_ff @(posedge i_CLK or negedge i_RSTn) begin
     if (!i_RSTn) filled_once <= 1'b0;
-    // Defined on occ when HAS_FULL=0: that port means busy there, not full, so
-    // latching on !o_write_ready directly would fire on ordinary quiescence
-    // rather than on the queue actually filling.
-    else if (settled && (HAS_FULL ? !o_write_ready : (occ >= OCC_W'(CAPACITY))))
-      filled_once <= 1'b1;
+    // Defined on occ because !o_write_ready can mean busy rather than full.
+    else if (occ >= OCC_W'(CAPACITY)) filled_once <= 1'b1;
   end
 
   generate
@@ -275,13 +221,21 @@ module hwpq_spec #(
   a_occ_bounded : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       settled |-> occ <= OCC_W'(CAPACITY));
 
-  a_occ_empty_agrees : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
-      settled && fill_scope |-> ((occ == 0) == !o_read_ready));
+  // The readies are honest when high, and exact once the caller has been quiet for MAX_SETTLE
+  // cycles.
+  a_read_ready_honest : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
+      fill_scope && o_read_ready |-> occ != 0);
+
+  a_read_ready_live : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
+      quiet && fill_scope && occ != 0 |-> o_read_ready);
 
   generate
     if (HAS_FULL) begin : g_occ_full
-      a_occ_full_agrees : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
-          settled |-> ((occ == OCC_W'(CAPACITY)) == !o_write_ready));
+      a_write_ready_honest : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
+          o_write_ready |-> occ != OCC_W'(CAPACITY));
+
+      a_write_ready_live : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
+          quiet && occ != OCC_W'(CAPACITY) |-> o_write_ready);
     end
   endgenerate
 
@@ -347,7 +301,7 @@ module hwpq_spec #(
 
   // no silent loss: if a copy should be resident, the DUT must not claim empty
   a_no_loss : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
-      settled && fill_scope && cnt > 0 |-> o_read_ready);
+      quiet && fill_scope && cnt > 0 |-> o_read_ready);
 
   // the head outranks everything resident
   a_head_is_max : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
@@ -398,6 +352,21 @@ module hwpq_spec #(
   c_reaches_empty : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
       settled && !o_read_ready);
 
+  // Commands at the bounds the DUT must refuse or treat specially: without these the
+  // refusal paths could be unreachable, and the occupancy asserts never meet a refused command.
+  generate
+    if (ENQ_ENA && HAS_FULL) begin : g_enq_at_full
+      c_enq_at_full : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
+          settled && occ == OCC_W'(CAPACITY) && cmd_enqueue);
+    end
+  endgenerate
+
+  c_deq_at_empty : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
+      settled && occ == 0 && cmd_dequeue);
+
+  c_replace_at_empty : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
+      settled && occ == 0 && cmd_replace);
+
   // These two guard the tracking mechanism itself. If tv ever gets pinned to a
   // value the queue cannot hold, the count sticks at zero
   c_tracked_present : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
@@ -405,6 +374,21 @@ module hwpq_spec #(
 
   c_tracked_two : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
       settled && cnt > 1);
+
+  // The tracked value is resident once the caller has been quiet: a_no_loss can fire.
+  c_quiet_tracked : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
+      quiet && cnt > 0);
+
+  // MAX_SETTLE is tight: one quiet cycle short of it, the readies can still disagree with the
+  // model. A loose bound leaves this unreachable and fails the run.
+  wire readies_exact = (o_read_ready == (occ != 0)) &&
+                       (!HAS_FULL || o_write_ready == (occ != OCC_W'(CAPACITY)));
+  generate
+    if (MAX_SETTLE > 0) begin : g_settle_tight
+      c_settle_tight : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
+          fill_scope && quiet_cnt == QW'(MAX_SETTLE - 1) && !readies_exact);
+    end
+  endgenerate
 
 endmodule
 
