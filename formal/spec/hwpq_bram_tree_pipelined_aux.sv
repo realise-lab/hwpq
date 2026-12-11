@@ -62,8 +62,8 @@ module hwpq_bram_tree_pipelined_aux #(
     input var logic [DATA_WIDTH-1:0] ram_l2 [NODES_NEEDED-1:0]
 );
 
-  // bram_tree_pipelined.sv:111-118. Mirrored rather than imported: the typedef
-  // is local to the DUT and a bind cannot reach a type.
+  // The DUT's state encoding, mirrored: the typedef is local to the DUT and a bind cannot
+  // reach a type.
   localparam logic [2:0] ST_READ_MEM     = 3'd1;
   localparam logic [2:0] ST_COMPARE_SWAP = 3'd2;
   localparam logic [2:0] ST_WRITE_MEM    = 3'd3;
@@ -122,7 +122,7 @@ module hwpq_bram_tree_pipelined_aux #(
   // The deepest level is reached, which is why the guards were needed
   // ---------------------------------------------------------------------------
   //
-  // addr_a/b, din_a/b, dout_a/b and we_a/b are declared [2:TREE_DEPTH-1] (:57-70)
+  // addr_a/b, din_a/b, dout_a/b and we_a/b are declared [2:TREE_DEPTH-1]
   // and eight sites indexed them at [parent_lvl+1]; the tool warns on all of them
   // but elaborates, so the question is whether the design ever gets there.
   //
@@ -184,8 +184,8 @@ module hwpq_bram_tree_pipelined_aux #(
 
   // Occupancy, asked of the design's own counter rather than of the spec's model.
   // If this proves while a_occ_bounded fails, the spec is miscounting this
-  // module's replaces, the prime suspect being the o_data == '1 eviction arm
-  // (:420), which has no full guard and which the spec scores as an insert every
+  // module's replaces, the prime suspect being the o_data == '1 eviction arm,
+  // which has no full guard and which the spec scores as an insert every
   // time a placeholder reaches the root.
   a_queue_size_bounded : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       sift_done |-> queue_size <= QUEUE_SIZE);
@@ -238,7 +238,7 @@ module hwpq_bram_tree_pipelined_aux #(
   end
 
   // SAMPLING POINT. Not sift_done, which is a cycle too early to read the tree.
-  // addr/din/we are registered from their next_* forms (:264-268), so a level-2
+  // addr/din/we are registered from their next_* forms, so a level-2
   // write reaches the memory two cycles after WRITE_MEM, while level_0 and
   // level_1 land after one, and sift_done, registered the same way, rises in
   // between. Sampled on sift_done alone both properties below fail in BOTH
@@ -310,10 +310,8 @@ module hwpq_bram_tree_pipelined_aux #(
   // The advertised read the module then refuses
   // ---------------------------------------------------------------------------
   //
-  // o_read_ready is (queue_size != 0) && root_done (:483) but cmd_dequeue needs
-  // sift_done (:465). root_done rises on the root write-back, the FIRST of the
-  // walk, so between the two the module advertises a read and silently discards
-  // the i_read it receives.
+  // The decode takes a read only once sift_done, so o_read_ready must not rise earlier:
+  // root_done, the root write-back at the start of the walk, is too soon.
   a_read_ready_is_acceptable : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       o_read_ready |-> sift_done);
 

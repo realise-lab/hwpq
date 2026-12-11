@@ -4,9 +4,8 @@
 //
 // Sequential, like register_tree, but it reaches `settled` a different way.
 // register_tree counts down a hand-computed timer; this design derives
-// head_valid straight from the data - `queue[0] >= queue[1]`
-// (register_array_pipelined.sv:198) - and gates both readies on it
-// (:74-75).
+// head_valid straight from the data - `queue[0] >= queue[1]` - and gates both
+// readies on it.
 //
 // MAX_SETTLE is therefore NOT read from a localparam here, because there is no
 // timer to read: the settle time is however long the compare-exchange network
