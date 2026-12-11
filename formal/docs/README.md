@@ -110,7 +110,6 @@ Configuration is entirely through bind parameters:
 | Parameter | Meaning |
 |---|---|
 | `ENQ_ENA` | is the enqueue datapath present |
-| `HAS_BUSY` | do both readies drop mid-operation |
 | `HAS_FULL` | does `!o_write_ready` mean full, or only busy |
 | `CAPACITY` | how many elements the DUT actually holds |
 | `MAX_SETTLE` | worst-case cycles a quiet DUT takes to make both readies exact |

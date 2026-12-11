@@ -2,9 +2,6 @@
 //
 // Port-map and parameters are written out explicitly rather than with `.*`.
 //
-// HAS_BUSY=1: sift_done drops for the whole walk, so both readies can be low
-// together and the settle contract applies.
-//
 // HAS_FULL=0 with CAPACITY=QUEUE_SIZE. The module has no enqueue datapath, and
 // no command it accepts has fullness as a precondition, since a replace on a
 // populated queue is size-neutral. o_write_ready is sift_done, so it reports
@@ -19,7 +16,6 @@ bind bram_tree_pipelined hwpq_spec #(
     .QUEUE_SIZE (QUEUE_SIZE),
     .DATA_WIDTH (DATA_WIDTH),
     .ENQ_ENA    (1'b0),
-    .HAS_BUSY   (1'b1),
     .MAX_SETTLE ((NODES_NEEDED + 2 > 4 * TREE_DEPTH + 1) ? NODES_NEEDED + 2 : 4 * TREE_DEPTH + 1),
     .HAS_FULL   (1'b0),
     .CAPACITY   (QUEUE_SIZE),

@@ -57,7 +57,7 @@ set all_ok [expr {$all_ok & [run_case "clean run" 0 "
 # 2. an unexpected counterexample -> 1
 set all_ok [expr {$all_ok & [run_case "unexpected cex" 1 "
     set STUB_TABLE \[dict create \
-        {type {assert} status {cex}} {a_plumbing} \
+        {type {assert} status {cex}} {a_occ_bounded} \
         {type {cover} status {covered proven}} {c1}\]
     $common"]}]
 
@@ -67,24 +67,24 @@ set all_ok [expr {$all_ok & [run_case "unexpected cex" 1 "
 #    broken leaf-extraction pass.
 set all_ok [expr {$all_ok & [run_case "expected cex fires" 0 "
     set STUB_TABLE \[dict create \
-        {type {assert} status {cex}} {<task>::dut.u_spec.g_x.a_plumbing} \
+        {type {assert} status {cex}} {<task>::dut.u_spec.g_x.a_occ_bounded} \
         {type {cover} status {covered proven}} {c1}\]
     set HWPQ_MODULE smoke
-    set HWPQ_EXPECT_CEX {a_plumbing}"]}]
+    set HWPQ_EXPECT_CEX {a_occ_bounded}"]}]
 
 # 4. an expected counterexample that does NOT fire -> 1
 set all_ok [expr {$all_ok & [run_case "expected cex missing" 1 "
     set STUB_TABLE \[dict create \
-        {type {assert} status {proven}} {<task>::dut.u_spec.g_x.a_plumbing} \
+        {type {assert} status {proven}} {<task>::dut.u_spec.g_x.a_occ_bounded} \
         {type {cover} status {covered proven}} {c1}\]
     set HWPQ_MODULE smoke
-    set HWPQ_EXPECT_CEX {a_plumbing}"]}]
+    set HWPQ_EXPECT_CEX {a_occ_bounded}"]}]
 
 # 5. an unreachable cover means vacuity -> 1
 set all_ok [expr {$all_ok & [run_case "unreachable cover" 1 "
     set STUB_TABLE \[dict create \
         {type {assert} status {proven}} {a1} \
-        {type {cover} status {unreachable}} {c_plumbing_alive}\]
+        {type {cover} status {unreachable}} {c_dequeue_fires}\]
     $common"]}]
 
 # 6. no asserts at all means the bind never attached -> 1
@@ -115,7 +115,7 @@ set all_ok [expr {$all_ok & [run_case "multiply-driven design rejected" 1 "
 set all_ok [expr {$all_ok & [run_case "clean drivers, real cex still fails" 1 "
     set STUB_MD {}
     set STUB_TABLE \[dict create \
-        {type {assert} status {cex}} {a_plumbing} \
+        {type {assert} status {cex}} {a_occ_bounded} \
         {type {cover} status {covered proven}} {c1}\]
     $common"]}]
 

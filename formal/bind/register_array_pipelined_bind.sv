@@ -6,7 +6,7 @@
 // register_tree counts down a hand-computed timer; this design derives
 // head_valid straight from the data - `queue[0] >= queue[1]`
 // (register_array_pipelined.sv:198) - and gates both readies on it
-// (:74-75), so HAS_BUSY=1.
+// (:74-75).
 //
 // MAX_SETTLE is therefore NOT read from a localparam here, because there is no
 // timer to read: the settle time is however long the compare-exchange network
@@ -24,7 +24,6 @@ bind register_array_pipelined hwpq_spec #(
     .QUEUE_SIZE (QUEUE_SIZE),
     .DATA_WIDTH (DATA_WIDTH),
     .ENQ_ENA    (ENQ_ENA),
-    .HAS_BUSY   (1'b1),
     .MAX_SETTLE (1),
     .HAS_FULL   (1'b1),
 `ifdef HWPQ_UNGATED

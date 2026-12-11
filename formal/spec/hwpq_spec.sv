@@ -15,7 +15,6 @@
 //
 // CONTENTS:
 //   the interface contract promised to the DUT (assumptions)
-//   progress and handshake asserts
 //   occupancy, against the spec's own count of resident elements
 //   ordering, via a symbolic tracked value
 //   the anti-vacuity cover set
@@ -26,11 +25,6 @@ module hwpq_spec #(
     parameter int QUEUE_SIZE = 4,
     parameter int DATA_WIDTH = 3,
     parameter bit ENQ_ENA    = 1,
-
-    // Does the DUT have a busy state
-    // 0 = single-cycle design; `settled` is constant 1
-    // 1 = sequential design; `settled` drops while an operation is in flight
-    parameter bit HAS_BUSY = 1,
 
     // Quiet cycles after reset or an accepted command until both readies match the model; 0
     // when they already match the next cycle. Must be tight: c_settle_tight checks it.
@@ -107,28 +101,6 @@ module hwpq_spec #(
 
   endgenerate
 
-
-  // Progress and handshake
-
-  // PROGRESS: the DUT always returns to a commandable state within MAX_SETTLE.
-  // Only meaningful with a busy state
-  generate
-    if (HAS_BUSY) begin : g_progress
-      a_progress : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
-          !settled |-> ##[1:MAX_SETTLE] settled);
-    end
-  endgenerate
-
-
-  // For a DUT with no busy state, `settled` is constant 1. Proves the bind
-  // attached and the DUT is reachable at all. Mutually exclusive with
-  // a_progress above: exactly one of the two exists in any build, gated on
-  // HAS_BUSY and !HAS_BUSY respectively.
-  generate
-    if (!HAS_BUSY) begin : g_plumbing
-      a_plumbing : assert property (@(posedge i_CLK) disable iff (!i_RSTn) settled);
-    end
-  endgenerate
 
 `ifdef HWPQ_SELFTEST
   // Deliberately unprovable, and present in EVERY build. run.sh --selftest
@@ -233,11 +205,12 @@ module hwpq_spec #(
     if (HAS_FULL) begin : g_occ_full
       a_write_ready_honest : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
           o_write_ready |-> occ != OCC_W'(CAPACITY));
-
-      a_write_ready_live : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
-          quiet && occ != OCC_W'(CAPACITY) |-> o_write_ready);
     end
   endgenerate
+
+  // With the read side, bounds every busy stretch: an idle queue is never both full and empty.
+  a_write_ready_live : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
+      quiet && (!HAS_FULL || occ != OCC_W'(CAPACITY)) |-> o_write_ready);
 
 
   // Ordering
@@ -316,9 +289,6 @@ module hwpq_spec #(
 
   // If any of these comes back UNREACHABLE an assumption has strangled the
   // design and every `proven` above it is worthless. verdict.tcl fails the run.
-
-  // if this comes back unreachable the design cannot move
-  c_plumbing_alive : cover property (@(posedge i_CLK) disable iff (!i_RSTn) o_read_ready);
 
   // Is a SECOND reset in scope? Deliberately no `disable iff (!i_RSTn)`: that
   // would disable the property exactly while the reset it is covering is active.
