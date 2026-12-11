@@ -173,7 +173,7 @@ set all_ok [expr {$all_ok & [run_case "unknown helper is a hard error" 2 "
         {type {assert} status {unprocessed}} {a1} \
         {type {assert} status {proven}} {a1} \
         {type {cover} status {covered proven}} {c1}\]
-    $common" {names no assert}]}]
+    $common" {matches no assert}]}]
 
 # 16. each helper line is its own stage, proven and assumed in order -> 0
 set all_ok [expr {$all_ok & [run_case "helper stages run in order" 0 "
