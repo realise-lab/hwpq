@@ -1,0 +1,13 @@
+diff --git a/hwpq/register_tree/src/register_tree.sv b/hwpq/register_tree/src/register_tree.sv
+index 6ac48ab..85fe4fb 100644
+--- a/hwpq/register_tree/src/register_tree.sv
++++ b/hwpq/register_tree/src/register_tree.sv
+@@ -114,7 +114,7 @@ module register_tree #(
+   //----------------------------------------------------------------------
+   // A command is refused unless the queue can honor it (this also gates size).
+   // Replace needs a known head, or room when empty; a replace-only build takes either ready.
+-  assign enqueue = ENQ_ENA && i_wrt && !i_read && o_write_ready;
++  assign enqueue = ENQ_ENA && i_wrt && !i_read && !full;
+   assign dequeue = !i_wrt && i_read && o_read_ready;
+   assign replace = i_wrt && i_read && (ENQ_ENA ? (o_read_ready || (empty && o_write_ready))
+                                                : (o_read_ready || o_write_ready));

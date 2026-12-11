@@ -64,7 +64,7 @@ should disable automatic black-boxing at elaboration.
 
 Property names must be the full dotted path ending in the property's own name
 (`...u_spec.a_head_is_max`). `verdict.tcl` matches expected counterexamples on the
-last dotted component, and `regress.sh` greps for `.<name>`; a backend that
+last dotted component, and so does `regress.sh`; a backend that
 returns bare names makes every `cex:` row read NOT CAUGHT.
 
 ## The one rule that matters

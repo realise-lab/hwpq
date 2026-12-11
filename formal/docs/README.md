@@ -157,11 +157,11 @@ the bind parameters, then the spec's assumptions, then the RTL.
 
 ## 8. Regression mechanisms
 
-`tools/regress.sh --all` reverts each recorded fix at current HEAD and checks the
-suite still catches the defect. `tools/mutations/SWEEP.tsv` is the manifest; its
-first line lists the comment-only commits to revert before each row, newest
-first, and must be updated whenever a comment-only commit lands.
+`tools/regress.sh --all` applies each patch in `tools/mutations/` at HEAD and checks
+the suite still notices: `tools/mutations/SWEEP.tsv` names each row's config and the
+outcome it must produce. A row whose patch no longer applies fails; rewrite the patch.
+The unmutated config must prove clean first, or no row for it is judged.
 
-`tools/regress.sh --baseline --all` proves the pre-verification RTL from
-`tools/baseline/MANIFEST.tsv`, which pins fixed historical commits and is
-unaffected by changes at HEAD.
+`tools/regress.sh --baseline --all` proves the pre-verification RTL listed in
+`tools/baseline/MANIFEST.tsv` with HEAD's `formal/` overlaid. Its commit pins break if
+the history they name is rewritten.
