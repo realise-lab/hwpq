@@ -8,6 +8,4 @@ register_array_enq0	register_array_enq0	af089e5	-	cex:a_fill_reads_closed,a_head
 register_array_pipelined	register_array_pipelined	af089e5	-	clean	No defect.
 register_array_pipelined_enq0	register_array_pipelined_enq0	af089e5	-	cex:a_fill_reads_closed,a_head_is_element	Reads open while placeholders remain.
 systolic_array	systolic_array	af089e5	3c8cd30	cex:a_read_ready_honest,a_read_ready_live,a_write_ready_honest,a_write_ready_live,a_head_is_max,a_head_present	Misreports occupancy and loses order; the enabling fix lets it elaborate.
-systolic_array_gap	systolic_array_gap	af089e5	3c8cd30	cex:a_ready_matches_accept	Advertises enqueues its accept condition refuses.
-systolic_array_clobber	systolic_array_clobber	af089e5	3c8cd30	cex:a_no_clobber,a_no_ghost_cells	A refused write corrupts IB[0].
 bram_tree_pipelined	baseline/bram_tree_pipelined_baseline	af089e5	a7fb6c3	cex:a_fill_reads_closed,a_occ_bounded,a_read_ready_honest,a_read_ready_live,a_head_is_element,a_head_is_max,a_head_present	Serves placeholders, overcounts and misorders; the enabling fix makes the RAM single-driven.

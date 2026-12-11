@@ -21,7 +21,7 @@
 // It binds to the RESET HARNESS rather than to bram_tree_pipelined, because
 // distinguishing the first reset from a later one needs i_init_RSTn, which only
 // exists one level up. Everything from the DUT arrives through the bind's port
-// connections, in the same style as hwpq_systolic_aux.sv.
+// connections.
 //
 // Written for TREE_DEPTH=3 (QUEUE_SIZE=7), where the generate produces exactly
 // one BRAM level: an unpacked-array port cannot be generated over a parameter,
