@@ -34,8 +34,12 @@ read -r -a DEFINES <<< "${4:-}"
 PLUSARGS=("${@:5}")
 
 SRC_DIR="hwpq/${MODULE}/src"
-# Keyed by top module: the two testbenches of one module would otherwise clobber each other.
+# Keyed by top module, and by the defines when there are any, so no two runs share a directory.
+# Letters, digits, '.', '-' and '_' only: a file-list path holding '=' or ',' is misread.
 BUILD="build/${TOP}"
+if [ "${#DEFINES[@]}" -gt 0 ]; then
+  BUILD="${BUILD}/$(printf '%s' "${DEFINES[*]}" | sed 's/-D//g; s/=/-/g; s/ /./g; s/[^A-Za-z0-9._-]/_/g')"
+fi
 LIST="${BUILD}/files.f"
 LOG="${BUILD}/sim.log"
 mkdir -p "${BUILD}"
