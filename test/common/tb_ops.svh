@@ -60,15 +60,15 @@ task automatic op_send(input op_t op, input int patience, output bit released_on
   drv_send(op, op == OP_DEQ ? '0 : rand_value(), patience, released_on_ready);
 endtask
 
-// n commands, each after 0..max_gap idle edges. Polite: held for 1..PATIENCE edges, chosen by
-// the arbiter half the time. Impolite: any command, presented for one edge.
+// n commands, half back to back and half after 0..max_gap idle edges. Polite: held for
+// 1..PATIENCE edges, chosen by the arbiter half the time. Impolite: any command, for one edge.
 task automatic op_stream(input int n, input int w_enq, input int w_deq, input int w_rep,
                          input int max_gap, input bit polite);
   bit  taken, arbiter;
   op_t op;
   int  patience;
   for (int i = 0; i < n; i++) begin
-    drv_idle(rand_range(0, max_gap));
+    drv_idle(rand_range(0, 1) ? rand_range(0, max_gap) : 0);
     // One draw per statement: argument evaluation order is not defined, and a seed must replay.
     arbiter  = polite ? rand_range(0, 1) : 0;
     op       = op_pick(w_enq, w_deq, w_rep, arbiter);

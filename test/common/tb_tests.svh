@@ -1,7 +1,8 @@
 // Tests: scenarios composed from operations. No checks and no model: the monitor judges.
 
-// Commands per traffic stream; +ops=<n> overrides.
-int stream_ops = 2 * (100 > 2 * QUEUE_SIZE ? 100 : 2 * QUEUE_SIZE);
+// Commands per traffic stream, enough for the near-full stream to fill from empty; +ops=<n>
+// overrides.
+int stream_ops = 2 * (100 > QUEUE_SIZE ? 100 : QUEUE_SIZE);
 
 // Longest random gap between streamed commands.
 localparam int STREAM_GAP = 32;
