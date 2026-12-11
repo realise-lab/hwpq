@@ -165,35 +165,6 @@ module hwpq_bram_tree_pipelined_aux #(
   a_wready_is_quiescence : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       o_write_ready == (sift_done && !filling));
 
-  // ---------------------------------------------------------------------------
-  // Covers that HAS_FULL=0 drops from the portable spec
-  // ---------------------------------------------------------------------------
-  //
-  // g_full_covers is gated on HAS_FULL, so c_reaches_full and c_deq_from_full do
-  // not exist in this build. The states are still reachable and still worth
-  // demonstrating, so they are recovered here against queue_size directly rather
-  // than against a fullness the port never advertises.
-  // These replace c_reaches_full and c_deq_from_full, which g_full_covers drops
-  // because HAS_FULL=0, but deliberately NOT at full depth.
-  //
-  // The natural form, "sift_done && queue_size == QUEUE_SIZE", needs seven
-  // replaces at up to fourteen cycles each: roughly a hundred cycles of bounded
-  // reachability, against a deepest witness of twenty-one anywhere else in this
-  // suite. Written that way it does not converge at all rather than converging
-  // slowly. A cover whose witness is out of reach is not evidence; it is a hang.
-  //
-  // So the shallow form is proved here and the deep one is left to simulation,
-  // which fills the queue every run and reports the cycles/op it took. That
-  // division is worth stating: formal decides invariants over every reachable
-  // state, simulation demonstrates that specific deep states are reached.
-  c_occupancy_grows : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-      sift_done && (queue_size > 1));
-
-  // The window is 20, not 6: a dequeue on this module can take up to 18
-  // cycles, so 6 cannot span one.
-  c_occupancy_shrinks : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-      sift_done && (queue_size > 1) ##[1:20] (sift_done && (queue_size == 1)));
-
   // root_done really does lead sift_done, which is the premise of the
   // ready/accept finding below.
   c_root_before_sift : cover property (@(posedge i_CLK) disable iff (!i_RSTn)

@@ -279,59 +279,45 @@ module hwpq_spec #(
   c_reset_reasserted : cover property (@(posedge i_CLK)
       i_RSTn ##1 !i_RSTn ##1 i_RSTn);
 
-
+  // Accepted commands, and the bounds of occupancy, counted on the model so they hold for a DUT
+  // whose !o_write_ready never means full.
   generate
     if (ENQ_ENA) begin : g_enq_covers
-      c_enqueue_fires : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-          settled && o_write_ready && cmd_enqueue);
-    end
-
-    // Gated on HAS_FULL, NOT on ENQ_ENA: a replace-only register_array still
-    // fills up, one evicted placeholder at a time. Only a DUT that never
-    // advertises fullness at all has to skip these.
-    if (HAS_FULL) begin : g_full_covers
-      c_reaches_full : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-          settled && !o_write_ready);
-      c_deq_from_full : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-          settled && !o_write_ready && cmd_dequeue);
+      c_enqueue_fires : cover property (@(posedge i_CLK) disable iff (!i_RSTn) acc_enq);
     end
   endgenerate
 
-  c_dequeue_fires : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-      settled && o_read_ready && cmd_dequeue);
+  c_dequeue_fires : cover property (@(posedge i_CLK) disable iff (!i_RSTn) acc_deq);
 
-  c_replace_fires : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-      settled && cmd_replace);
+  c_replace_fires : cover property (@(posedge i_CLK) disable iff (!i_RSTn) acc_rep);
 
-  c_reaches_empty : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-      settled && !o_read_ready);
+  c_deq_from_full : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
+      acc_deq && occ == OCC_W'(CAPACITY));
+
+  c_replace_at_full : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
+      acc_rep && occ == OCC_W'(CAPACITY));
 
   // Commands at the bounds the DUT must refuse or treat specially: without these the
   // refusal paths could be unreachable, and the occupancy asserts never meet a refused command.
   generate
-    if (ENQ_ENA && HAS_FULL) begin : g_enq_at_full
+    if (ENQ_ENA) begin : g_enq_at_full
       c_enq_at_full : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-          settled && occ == OCC_W'(CAPACITY) && cmd_enqueue);
+          occ == OCC_W'(CAPACITY) && cmd_enqueue);
     end
   endgenerate
 
   c_deq_at_empty : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-      settled && occ == 0 && cmd_dequeue);
+      occ == 0 && cmd_dequeue);
 
   c_replace_at_empty : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-      settled && occ == 0 && cmd_replace);
+      occ == 0 && cmd_replace);
 
-  // These two guard the tracking mechanism itself. If tv ever gets pinned to a
-  // value the queue cannot hold, the count sticks at zero
-  c_tracked_present : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-      settled && cnt > 0);
+  // Two copies of the tracked value: a head tied with another element.
+  c_tracked_two : cover property (@(posedge i_CLK) disable iff (!i_RSTn) cnt > 1);
 
-  c_tracked_two : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-      settled && cnt > 1);
-
-  // The tracked value is resident once the caller has been quiet: a_no_loss can fire.
-  c_quiet_tracked : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-      quiet && cnt > 0);
+  // The liveness asserts' antecedent: quiet, past the fill, with data resident.
+  c_quiet_nonempty : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
+      quiet && fill_done && occ != 0);
 
   // MAX_SETTLE is tight: one quiet cycle short of it, the readies can still disagree with the
   // model. A loose bound leaves this unreachable and fails the run.
@@ -341,6 +327,10 @@ module hwpq_spec #(
     if (MAX_SETTLE > 0) begin : g_settle_tight
       c_settle_tight : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
           fill_done && quiet_cnt == QW'(MAX_SETTLE - 1) && !readies_exact);
+
+      // A command refused while the readies still lag the model: a refusal mid-settle.
+      c_refused_busy : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
+          fill_done && !readies_exact && (i_wrt || i_read) && !(acc_enq || acc_deq || acc_rep));
     end
   endgenerate
 

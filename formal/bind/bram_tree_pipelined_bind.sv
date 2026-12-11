@@ -8,7 +8,7 @@
 // quiescence and never capacity: !o_write_ready does not mean full. Capacity is
 // still QUEUE_SIZE, reached by evicting every placeholder, which keeps
 // a_occ_bounded meaningful. hwpq_bram_tree_pipelined_aux states what the port does mean
-// (a_wready_is_quiescence) and carries the two covers HAS_FULL=0 drops.
+// (a_wready_is_quiescence).
 //
 // MAX_SETTLE is the longer of the reset fill (NODES_NEEDED+2 cycles) and a walk
 // (4*TREE_DEPTH+1 cycles), from the DUT's own localparams. Both are tight at QUEUE_SIZE 7.
