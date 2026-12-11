@@ -1,93 +1,48 @@
-// shared testbench body for the HWPQ modules
-
-// One parameterized body `included by a thin per-module shim. This file declares the signals and
-// runs the tests; tb_model, tb_monitor, tb_checks, tb_driver and tb_tests hold the parts.
+// Shared testbench body for the HWPQ modules, `included by a per-module shim.
 
 /*
-  WHAT THE SHIM MUST PROVIDE (before the include):
-    localparam int QUEUE_SIZE;   // queue depth
-    localparam int DATA_WIDTH;   // element width
-    localparam bit ENQ_ENA;      // 1 => enqueue-capable run, 0 => replace-only run
+  The shim provides, before the include:
+    localparam int QUEUE_SIZE, DATA_WIDTH;  localparam bit ENQ_ENA;
     `define TB_MAX_SETTLE <expr>
-      Edges after a reset or an accepted command by which both readies must say exactly what
-      the queue holds, as a formula over the shim's parameters. The run reports the longest
-      quiet run it saw with the readies still off, so a loose bound shows.
+      Required. Edges after a reset or an accepted command by which both readies must say exactly
+      what the queue holds, as a formula over the shim's parameters.
+  and, where needed:
+    `define TB_CAPACITY <expr>       elements the DUT holds; default QUEUE_SIZE
+    `define TB_TRACKS_FULL 0         o_write_ready does not mean "not full" (replace-only only)
+    `define TB_CHECK_INTERNAL <stmt> white-box check, run at the first idle edge after each
+                                     command; any variable it reads must be declared before
+                                     the include
+  After the include: the DUT, wired to the pins below.
 
-  WHAT THE SHIM MUST PROVIDE (after the include):
-    - the DUT instantiation, wired to the signals declared below
-    - assign settled = o_write_ready || o_read_ready;
-      The settle wire lives in the shim so a module without a real handshake
-      can later synthesize it from a counter without touching this body.
+  A run passes only if it exits 0; end_run() also prints RESULT: PASS or RESULT: FAIL.
 
-  OPTIONAL SHIM OVERRIDES (before the include):
-    `define TB_CAPACITY <expr>
-      Defaults to QUEUE_SIZE. The number of elements the DUT actually holds, which
-      is what the readies are checked against. systolic_array reserves two slots
-      as shift-chain margin, so its shim sets QUEUE_SIZE-2.
-
-    `define TB_READ_RECOVERY 1
-      Defaults to 0. Set 1 for a DUT that drops only o_read_ready for the cycle after
-      an accepted read or replace. Reads wait it out; test_read_recovery writes in it.
-
-    `define TB_CHECK_INTERNAL <task_call>;
-      Defaults to nothing. A statement run at the first idle edge after each command, for a shim
-      that can reach inside its DUT: the tree shims check the heap invariant by
-      hierarchical reference. The task itself is defined in the shim, after the
-      include; a forward reference to it from this body is fine, but any VARIABLE
-      it touches must be declared before the include, because iverilog binds
-      module-scope names in file order.
-
-    `define TB_TRACKS_FULL 0
-      Defaults to 1. Set 0 for a DUT whose o_write_ready does not drop when full: a replace-only
-      DUT with no enqueue path (bram_tree_pipelined) reports o_write_ready = !busy. No check then
-      compares o_write_ready against fullness.
-
-  HOW A RUN IS JUDGED PASS/FAIL:
-    By the exit status. A failed check counts into error_count, and end_run(), the only way a
-    run ends, turns a nonzero count into $fatal. $error alone exits 0. end_run() also prints
-    RESULT: PASS or RESULT: FAIL as the last line, for a simulator that exits 0 after $fatal.
-
-  KEY INVARIANTS:
-    - Drive stimulus and poll `settled` on the NEGEDGE. Sampling in the same timestep
-      as the posedge reads stale state before the DUT's non-blocking updates propagate       
-    - The readies stall independently: either may drop alone while the DUT is busy. A high
-      ready is honest (read => data, write => room) and a refused command inert. Each
-      operation waits until the readies match the model; an ENQ_ENA=0 queue still filling
-      waits for settled instead. Replace waits on o_read_ready, or on o_write_ready when
-      the model is empty; an ENQ_ENA=0 build takes it on either ready
-    - Empty and idle, o_data reads '0. While the DUT is busy it may be stale, so the head is
-      checked only while o_read_ready is high.
+  Layers, by name prefix: drv_ drives the pins, op_ composes driver calls, test_ composes
+  operations; the monitor (mon_) alone decides what was accepted and writes the model (mdl_);
+  chk_ asserts, called only by the monitor.
 */
-
-`ifndef TB_TRACKS_FULL
-  `define TB_TRACKS_FULL 1
-`endif
-localparam bit TRACKS_FULL = `TB_TRACKS_FULL;
 
 `ifndef TB_MAX_SETTLE
   `define TB_MAX_SETTLE TB_MAX_SETTLE_must_be_defined_by_the_shim
 `endif
-localparam int MAX_SETTLE = `TB_MAX_SETTLE;
-
-// Elements the DUT will actually hold. QUEUE_SIZE everywhere except
-// systolic_array, whose `full` is (size >= QUEUE_SIZE - 2): the two reserved
-// slots are the shift chain's margin.
 `ifndef TB_CAPACITY
   `define TB_CAPACITY QUEUE_SIZE
 `endif
-localparam int CAPACITY = `TB_CAPACITY;
-
-`ifndef TB_READ_RECOVERY
-  `define TB_READ_RECOVERY 0
+`ifndef TB_TRACKS_FULL
+  `define TB_TRACKS_FULL 1
 `endif
-
-// Optional white-box check, invoked at every settled point. Expands to nothing
-// unless the shim defines it (see TB_CHECK_INTERNAL in the header comment).
 `ifndef TB_CHECK_INTERNAL
   `define TB_CHECK_INTERNAL
 `endif
 
-logic i_CLK;
+localparam int MAX_SETTLE  = `TB_MAX_SETTLE;
+localparam int CAPACITY    = `TB_CAPACITY;
+localparam bit TRACKS_FULL = `TB_TRACKS_FULL;
+
+// Edges a held command is presented before it is withdrawn: one past the first edge at which the
+// settle check fires.
+localparam int PATIENCE = MAX_SETTLE + 2;
+
+logic i_CLK = 0;
 logic i_RSTn;
 
 logic                  i_wrt;
@@ -98,9 +53,9 @@ logic                  o_write_ready;
 logic                  o_read_ready;
 logic [DATA_WIDTH-1:0] o_data;
 
-logic settled;
+always #5 i_CLK <= ~i_CLK;
 
-int                    error_count = 0;
+int error_count = 0;
 
 // The one failure path. msg is a parenthesized $error argument list. X or Z fails.
 `define CHECK(cond, msg) begin if ((cond) !== 1'b1) begin error_count++; $error msg; end end
@@ -131,17 +86,12 @@ function automatic bit pins_could_take(input op_t op);
   endcase
 endfunction
 
-always #5 i_CLK <= ~i_CLK;
-
-// The one way a run ends: the verdict line, then $finish on a pass or $fatal on a failure.
 task automatic end_run();
   if (error_count == 0) begin
-    $display("\nTest completed!");
-    $display("RESULT: PASS");
+    $display("\nRESULT: PASS");
     $finish;
   end else begin
-    $display("\n%0d error(s) detected during simulation.", error_count);
-    $display("RESULT: FAIL");
+    $display("\n%0d error(s)\nRESULT: FAIL", error_count);
     $fatal(1, "Test FAILED with %0d error(s).", error_count);
   end
 endtask
@@ -150,37 +100,26 @@ endtask
 `include "tb_checks.svh"
 `include "tb_monitor.svh"
 `include "tb_driver.svh"
+`include "tb_ops.svh"
 `include "tb_tests.svh"
 
 initial begin
   int unsigned seed;
+  if (ENQ_ENA && !TRACKS_FULL) $fatal(1, "TB_TRACKS_FULL 0 needs ENQ_ENA 0");
   seed = 0;
   void'($value$plusargs("seed=%d", seed));
   rng = (rng ^ seed) == 0 ? rng : rng ^ seed;  // xorshift never leaves 0
   $display("seed=%0d", seed);
-  i_CLK  = 0;
-  i_wrt  = 0;
-  i_read = 0;
-  i_data = 0;
+  void'($value$plusargs("ops=%d", stream_ops));
 
-  apply_reset();
-
-  if (ENQ_ENA) test_enq_enabled();
-  else         test_enq_disabled();
-
-  test_reset_midstream();
-
-  if (ENQ_ENA) test_reset_shallow();
-
-  test_impolite();
-
-  test_narrow_alphabet();
-
-  test_ready_valid_master();
-
-  test_drain();
-
-  if (`TB_READ_RECOVERY && ENQ_ENA) test_read_recovery();
+  begin_test("basic");                test_basic();
+  begin_test("refused commands");     test_refused();
+  begin_test("traffic");              test_traffic();
+  begin_test("reset in flight");      test_reset_in_flight();
+  if (ENQ_ENA) begin
+    begin_test("shallow resets");     test_reset_shallow();
+  end
+  begin_test("reset at random");      test_reset_random();
 
   chk_report_settle();
   end_run();

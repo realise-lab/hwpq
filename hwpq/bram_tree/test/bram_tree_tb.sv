@@ -28,7 +28,6 @@ module bram_tree_tb;
       .o_data(o_data)
   );
 
-  assign settled = o_write_ready || o_read_ready;
 
   wire bp_idle = (u_dut.state == u_dut.IDLE) && !u_dut.filling;
 

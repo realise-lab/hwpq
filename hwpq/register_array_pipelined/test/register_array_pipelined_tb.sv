@@ -25,5 +25,4 @@ module register_array_pipelined_tb;
       .o_data(o_data)
   );
 
-  assign settled = o_write_ready || o_read_ready;
 endmodule

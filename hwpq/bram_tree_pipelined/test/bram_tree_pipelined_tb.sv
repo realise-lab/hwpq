@@ -6,8 +6,7 @@ module bram_tree_pipelined_tb;
   localparam int DATA_WIDTH = 16;
   localparam bit ENQ_ENA    = 0;
 
-  // o_write_ready == sift_done here (no enqueue path, so it never advertises full);
-  // skip the ENQ_ENA=0 program's "!o_write_ready == full" post-fill check.
+  // o_write_ready means not busy (sift_done) here, never full: there is no enqueue path.
   `define TB_TRACKS_FULL 0
 
   `define TB_CHECK_INTERNAL check_tree_invariants(); check_deep_heap();
@@ -31,7 +30,6 @@ module bram_tree_pipelined_tb;
       .o_data(o_data)
   );
 
-  assign settled = o_write_ready || o_read_ready;
   // The top two levels of this design are registers rather than memory, so the
   // interesting invariants are reachable without decoding the RAM. All three
   // are transcribed from formal/spec/hwpq_bram_aux.sv, where they are proven,

@@ -27,7 +27,6 @@ module register_tree_pipelined_enq0_tb;
       .o_data(o_data)
   );
 
-  assign settled = o_write_ready || o_read_ready;
   // The heap invariant, checked by hierarchical reference. `queue` is an
   // implicit binary heap (children of i are 2i+1, 2i+2), and NODES_NEEDED ==
   // QUEUE_SIZE for the 2^k-1 sizes this module requires. Checked only once
