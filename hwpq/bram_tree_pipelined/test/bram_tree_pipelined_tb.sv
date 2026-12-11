@@ -36,20 +36,19 @@ module bram_tree_pipelined_tb;
   task automatic check_tree_invariants();
     if (u_dut.sift_done) begin
       // a_queue_size_bounded
-      assert (u_dut.queue_size <= QUEUE_SIZE)
-      else begin error_count++; $error("Occupancy: queue_size=%0d exceeds QUEUE_SIZE=%0d",
-                                       u_dut.queue_size, QUEUE_SIZE); end
+      `CHECK(u_dut.queue_size <= QUEUE_SIZE,
+             ("Occupancy: queue_size=%0d exceeds QUEUE_SIZE=%0d", u_dut.queue_size, QUEUE_SIZE));
 
       // a_root_outranks_children
-      assert (u_dut.level_0 >= u_dut.level_1[0] && u_dut.level_0 >= u_dut.level_1[1])
-      else begin error_count++; $error("Heap: root %d outranked by children {%d, %d}",
-                                       u_dut.level_0, u_dut.level_1[0], u_dut.level_1[1]); end
+      `CHECK(u_dut.level_0 >= u_dut.level_1[0] && u_dut.level_0 >= u_dut.level_1[1],
+             ("Heap: root %0d outranked by children {%0d, %0d}",
+              u_dut.level_0, u_dut.level_1[0], u_dut.level_1[1]));
 
       // a_no_placeholder_at_capacity - every placeholder has been evicted by the
       // time the queue is full, so the root holds real data there.
       if (u_dut.queue_size == QUEUE_SIZE)
-        assert (u_dut.level_0 !== '1)
-        else begin error_count++; $error("Placeholder: root still holds the '1 placeholder at capacity"); end
+        `CHECK(u_dut.level_0 !== '1,
+               ("Placeholder: root still holds the '1 placeholder at capacity"));
     end
   endtask
 
@@ -93,24 +92,18 @@ module bram_tree_pipelined_tb;
 
   task automatic check_deep_heap();
     if (u_dut.sift_done && !u_dut.filling) begin
-      for (int lvl = 0; lvl < BTP_TREE_DEPTH - 1; lvl++) begin
-        for (int idx = 0; idx < (1 << lvl); idx++) begin
-          assert (btp_node[lvl][idx] >= btp_node[lvl+1][2*idx])
-          else begin error_count++; $error("Heap: node (%0d,%0d)=%d outranked by left child (%0d,%0d)=%d",
-                                           lvl, idx, btp_node[lvl][idx], lvl+1, 2*idx, btp_node[lvl+1][2*idx]); end
-          assert (btp_node[lvl][idx] >= btp_node[lvl+1][2*idx+1])
-          else begin error_count++; $error("Heap: node (%0d,%0d)=%d outranked by right child (%0d,%0d)=%d",
-                                           lvl, idx, btp_node[lvl][idx], lvl+1, 2*idx+1, btp_node[lvl+1][2*idx+1]); end
-        end
-      end
+      for (int lvl = 1; lvl < BTP_TREE_DEPTH; lvl++)
+        for (int idx = 0; idx < (1 << lvl); idx++)
+          `CHECK(btp_node[lvl-1][idx/2] >= btp_node[lvl][idx],
+                 ("Heap: node (%0d,%0d)=%0d outranked by child (%0d,%0d)=%0d",
+                  lvl-1, idx/2, btp_node[lvl-1][idx/2], lvl, idx, btp_node[lvl][idx]));
     end
   endtask
 
 
-  // X on the sift comparator inputs: a tripwire on the deepest-level override,
-  // not a defect detector. The out-of-range child accesses this watches are
-  // provably benign: formal, this suite, and synthesis all agree that removing
-  // their guards changes nothing observable.
+  // X on the sift comparator inputs: a tripwire on the deepest-level override, not a defect
+  // detector. The out-of-range child accesses it watches change nothing observable while that
+  // override holds.
   //
   // What makes the X harmless is an override at the end of the sift arm:
   //
@@ -123,16 +116,14 @@ module bram_tree_pipelined_tb;
   // else in this repository watches that override, so edit it and the X goes
   // live with no other check objecting. Reported once, since the condition
   // holds for thousands of cycles once true.
-  bit btp_x_reported = 0;
+  bit btp_x_seen = 0;
 
-  always @(posedge i_CLK) begin
-    if (i_RSTn && !btp_x_reported &&
-        ($isunknown(u_dut.comp_left_child_in) || $isunknown(u_dut.comp_right_child_in))) begin
-      btp_x_reported = 1;
-      error_count++;
-      $error("Sift: comparator child inputs are X {left=%h, right=%h} at parent_lvl=%0d: the walk is comparing against undefined data",
-             u_dut.comp_left_child_in, u_dut.comp_right_child_in, u_dut.parent_lvl);
+  always @(posedge i_CLK)
+    if (i_RSTn && !btp_x_seen) begin
+      btp_x_seen = $isunknown(u_dut.comp_left_child_in) || $isunknown(u_dut.comp_right_child_in);
+      `CHECK(!btp_x_seen,
+             ("Sift: comparator child inputs are X {left=%h, right=%h} at parent_lvl=%0d",
+              u_dut.comp_left_child_in, u_dut.comp_right_child_in, u_dut.parent_lvl));
     end
-  end
 
 endmodule

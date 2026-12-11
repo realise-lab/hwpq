@@ -91,6 +91,9 @@ logic settled;
 
 int                    error_count = 0;
 
+// The one failure path. msg is a parenthesized $error argument list. X or Z fails.
+`define CHECK(cond, msg) begin if ((cond) !== 1'b1) begin error_count++; $error msg; end end
+
 typedef enum int {
   ENQUEUE = 1,
   DEQUEUE = 2,

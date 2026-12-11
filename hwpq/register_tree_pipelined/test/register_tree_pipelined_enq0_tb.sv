@@ -34,16 +34,9 @@ module register_tree_pipelined_enq0_tb;
   // the invariant. The port alone cannot see a violation: a differently shaped
   // heap still returns a plausible o_data.
   task automatic check_heap();
-    for (int i = 0; i < QUEUE_SIZE; i++) begin
-      if (2 * i + 1 < QUEUE_SIZE)
-        assert (u_dut.queue[i] >= u_dut.queue[2*i+1])
-        else begin error_count++; $error("Heap: node %0d (%d) < left child %0d (%d)",
-                                         i, u_dut.queue[i], 2*i+1, u_dut.queue[2*i+1]); end
-      if (2 * i + 2 < QUEUE_SIZE)
-        assert (u_dut.queue[i] >= u_dut.queue[2*i+2])
-        else begin error_count++; $error("Heap: node %0d (%d) < right child %0d (%d)",
-                                         i, u_dut.queue[i], 2*i+2, u_dut.queue[2*i+2]); end
-    end
+    for (int c = 1; c < QUEUE_SIZE; c++)
+      `CHECK(u_dut.queue[(c-1)/2] >= u_dut.queue[c], ("Heap: node %0d (%0d) < child %0d (%0d)",
+             (c-1)/2, u_dut.queue[(c-1)/2], c, u_dut.queue[c]));
   endtask
 
 endmodule

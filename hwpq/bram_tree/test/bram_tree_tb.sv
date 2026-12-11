@@ -31,12 +31,9 @@ module bram_tree_tb;
 
   task automatic check_root_capacity();
     if (bp_idle)
-      assert (u_dut.top_level.capacity == QUEUE_SIZE - u_dut.queue_size)
-      else begin
-        error_count++;
-        $error("Root capacity: idle with top_level.capacity=%0d but %0d of %0d held",
-               u_dut.top_level.capacity, u_dut.queue_size, QUEUE_SIZE);
-      end
+      `CHECK(u_dut.top_level.capacity == QUEUE_SIZE - u_dut.queue_size,
+             ("Root capacity: idle with top_level.capacity=%0d but %0d of %0d held",
+              u_dut.top_level.capacity, u_dut.queue_size, QUEUE_SIZE));
   endtask
 
   // Node n >= 1 lives in pair (n-1)/2, on the left when n is odd. Each pair word is
@@ -58,8 +55,8 @@ module bram_tree_tb;
     logic [DATA_WIDTH-1:0] p_value;
     if (bp_idle) begin
       // The pair-0 register copy must match the memory word it mirrors.
-      assert (u_dut.child == u_dut.bram_inst.ram[0])
-      else begin error_count++; $error("Pair 0: register copy disagrees with memory"); end
+      `CHECK(u_dut.child == u_dut.bram_inst.ram[0],
+             ("Pair 0: register copy disagrees with memory"));
       for (int n = 1; n < BP_NODES; n++) begin
         c = bp_node(n);
         if ((n - 1) / 2 == 0) begin
@@ -71,12 +68,9 @@ module bram_tree_tb;
           p_value  = p[BP_NODE_W-2 -: DATA_WIDTH];
         end
         if (c[BP_NODE_W-1] && p_active)
-          assert (p_value >= c[BP_NODE_W-2 -: DATA_WIDTH])
-          else begin
-            error_count++;
-            $error("Heap: node %0d (%0d) outranked by child %0d (%0d)",
-                   (n - 1) / 2, p_value, n, c[BP_NODE_W-2 -: DATA_WIDTH]);
-          end
+          `CHECK(p_value >= c[BP_NODE_W-2 -: DATA_WIDTH],
+                 ("Heap: node %0d (%0d) outranked by child %0d (%0d)",
+                  (n - 1) / 2, p_value, n, c[BP_NODE_W-2 -: DATA_WIDTH]));
       end
     end
   endtask

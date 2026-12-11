@@ -24,8 +24,8 @@ task automatic test_enq_enabled();
       random_value = rand_value();
       enqueue(random_value);
     end
-    assert (!o_write_ready)
-    else begin error_count++; $error("The queue should be filled by the initialization!"); end
+    `CHECK(!o_write_ready,
+           ("The queue should be filled by the initialization!"));
 
     $display("\nTest Case 1: Dequeue Test (ENQ_ENA enabled)");
     for (int i = 0; i < QUEUE_SIZE / 2; i++) begin
@@ -37,8 +37,8 @@ task automatic test_enq_enabled();
       random_value = rand_value();
       enqueue(random_value);
     end
-    assert (!o_write_ready)
-    else begin error_count++; $error("The queue should be filled after enqueue!"); end
+    `CHECK(!o_write_ready,
+           ("The queue should be filled after enqueue!"));
 
     $display("\nTest Case 3: Replace Test (ENQ_ENA enabled)");
     for (int i = 0; i < QUEUE_SIZE / 2; i++) begin
@@ -83,8 +83,8 @@ task automatic test_enq_disabled();
     $display("\nTest Case 5: Dequeue Test (ENQ_ENA disabled)");
     // Only DUTs that advertise fullness drop o_write_ready when full (see TB_TRACKS_FULL).
     if (`TB_TRACKS_FULL) begin
-      assert (!o_write_ready)
-      else begin error_count++; $error("The queue should be filled by the initialization!"); end
+      `CHECK(!o_write_ready,
+             ("The queue should be filled by the initialization!"));
     end
     for (int i = 0; i < QUEUE_SIZE / 2; i++) begin
       dequeue();
@@ -98,8 +98,8 @@ task automatic test_enq_disabled();
       random_value = rand_value();
       enqueue(random_value);
     end
-    assert (o_data == o_data_prev)
-    else begin error_count++; $error("The queue should not have changed!"); end
+    `CHECK(o_data == o_data_prev,
+           ("The queue should not have changed!"));
     begin
       bit error_flag;
       error_flag = 0;
@@ -109,11 +109,11 @@ task automatic test_enq_disabled();
         for (int i = 0; i < ref_queue_size; i++)
           if (ref_queue[i] != ref_queue_prev[i]) error_flag = 1;
       end
-      assert (!error_flag)
-      else begin error_count++; $error("The queue should not have changed!"); end
+      `CHECK(!error_flag,
+             ("The queue should not have changed!"));
     end
-    assert (o_write_ready && o_read_ready)
-    else begin error_count++; $error("The queue should not do anything!"); end
+    `CHECK(o_write_ready && o_read_ready,
+           ("The queue should not do anything!"));
 
     $display("\nTest Case 7: Replace Test (ENQ_ENA disabled)");
     for (int i = 0; i < QUEUE_SIZE / 2; i++) begin
@@ -190,8 +190,8 @@ task automatic test_impolite();
     // physically full of '1 placeholders but logically empty and gates
     // o_read_ready on the head not being one. Both must refuse the read.
     apply_reset();
-    assert (!o_read_ready)
-    else begin error_count++; $error("Impolite: a freshly reset queue advertises data"); end
+    `CHECK(!o_read_ready,
+           ("Impolite: a freshly reset queue advertises data"));
     for (int i = 0; i < 3; i++) check_inert(1'b0, 1'b1, "dequeue on empty");
     refill_and_drain_check("after dequeue-on-empty");
 
@@ -201,16 +201,16 @@ task automatic test_impolite();
     if (`TB_TRACKS_FULL) begin
       apply_reset();
       refill_after_reset();
-      assert (!o_write_ready)
-      else begin error_count++; $error("Impolite: the queue did not fill, so enqueue-on-full is untested"); end
+      `CHECK(!o_write_ready,
+             ("Impolite: the queue did not fill, so enqueue-on-full is untested"));
       for (int i = 0; i < 3; i++) check_inert(1'b1, 1'b0, "enqueue on full");
       // A clobbering enqueue leaves a valid-looking heap of the wrong contents,
       // so drain the whole thing in order rather than reading the head.
       for (int i = 0; i < QUEUE_SIZE; i++) begin
         dequeue();
       end
-      assert (!o_read_ready)
-      else begin error_count++; $error("Impolite: queue did not empty after enqueue-on-full"); end
+      `CHECK(!o_read_ready,
+             ("Impolite: queue did not empty after enqueue-on-full"));
     end
   end
 endtask
@@ -298,23 +298,23 @@ task automatic test_drain();
       dequeue();
     end
 
-    assert (!o_read_ready)
-    else begin error_count++; $error("Drain: queue did not empty / o_read_ready should be low"); end
-    assert (o_data == '0)
-    else begin error_count++; $error("Drain: empty o_data should be 0, got %d", o_data); end
+    `CHECK(!o_read_ready,
+           ("Drain: queue did not empty / o_read_ready should be low"));
+    `CHECK(o_data == '0,
+           ("Drain: empty o_data should be 0, got %d", o_data));
 
     random_value = rand_value();
     replace(random_value);
-    assert (o_read_ready)
-    else begin error_count++; $error("Drain: replace on empty should insert (o_read_ready stayed low)"); end
-    assert (o_data == random_value)
-    else begin error_count++; $error("Drain: replace on empty -> expected %d, got %d", random_value, o_data); end
+    `CHECK(o_read_ready,
+           ("Drain: replace on empty should insert (o_read_ready stayed low)"));
+    `CHECK(o_data == random_value,
+           ("Drain: replace on empty -> expected %d, got %d", random_value, o_data));
 
     dequeue();
-    assert (!o_read_ready)
-    else begin error_count++; $error("Drain: queue should be empty after removing the inserted element"); end
-    assert (o_data == '0)
-    else begin error_count++; $error("Drain: empty o_data should be 0 after final dequeue, got %d", o_data); end
+    `CHECK(!o_read_ready,
+           ("Drain: queue should be empty after removing the inserted element"));
+    `CHECK(o_data == '0,
+           ("Drain: empty o_data should be 0 after final dequeue, got %d", o_data));
   end
 endtask
 
@@ -334,8 +334,8 @@ task automatic read_then_write(input logic rep, input logic [DATA_WIDTH-1:0] rv,
     i_read = 0;
     i_data = wv;
     #1;
-    assert (o_write_ready)
-    else begin error_count++; $error("Read recovery: write refused in the cycle after a read"); end
+    `CHECK(o_write_ready,
+           ("Read recovery: write refused in the cycle after a read"));
     @(posedge i_CLK);
     @(negedge i_CLK);
     clear_cmd();

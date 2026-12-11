@@ -10,10 +10,10 @@ endfunction
 
 // A stalled ready is allowed; a high one that the model contradicts is not.
 task automatic check_readies_honest(input string where);
-  assert (!(o_read_ready && ref_queue_size == 0))
-  else begin error_count++; $error("Readies (%s): o_read_ready high on an empty model", where); end
-  assert (!(`TB_TRACKS_FULL && o_write_ready && ref_queue_size == `TB_CAPACITY))
-  else begin error_count++; $error("Readies (%s): o_write_ready high on a full model", where); end
+  `CHECK(!(o_read_ready && ref_queue_size == 0),
+         ("Readies (%s): o_read_ready high on an empty model", where));
+  `CHECK(!(`TB_TRACKS_FULL && o_write_ready && ref_queue_size == `TB_CAPACITY),
+         ("Readies (%s): o_write_ready high on a full model", where));
 endtask
 
 // At an idle point: the readies match the model exactly, an empty queue reads 0, and the DUT's
@@ -25,17 +25,17 @@ task automatic check_readies(input string where);
     // formal/spec/hwpq_tree_aux.sv establishes head_valid |-> heap_holds.
     `TB_CHECK_INTERNAL
     if (fill_complete()) begin
-      assert (o_read_ready == (ref_queue_size != 0))
-      else begin error_count++; $error("Readies (%s): o_read_ready=%0b but the model holds %0d element(s)",
-                                       where, o_read_ready, ref_queue_size); end
+      `CHECK(o_read_ready == (ref_queue_size != 0),
+             ("Readies (%s): o_read_ready=%0b but the model holds %0d element(s)",
+              where, o_read_ready, ref_queue_size));
       // Empty and idle, the head reads 0.
       if (ref_queue_size == 0)
-        assert (o_data == '0)
-        else begin error_count++; $error("Readies (%s): empty queue, head %0d", where, o_data); end
+        `CHECK(o_data == '0,
+               ("Readies (%s): empty queue, head %0d", where, o_data));
       if (`TB_TRACKS_FULL) begin
-        assert (o_write_ready == (ref_queue_size != `TB_CAPACITY))
-        else begin error_count++; $error("Readies (%s): o_write_ready=%0b but the model holds %0d of %0d",
-                                         where, o_write_ready, ref_queue_size, `TB_CAPACITY); end
+        `CHECK(o_write_ready == (ref_queue_size != `TB_CAPACITY),
+               ("Readies (%s): o_write_ready=%0b but the model holds %0d of %0d",
+                where, o_write_ready, ref_queue_size, `TB_CAPACITY));
       end
     end
   end
@@ -45,8 +45,8 @@ endtask
 task automatic check_reset_emptied(input string what);
   begin
     poll_settled();
-    assert (!o_read_ready)
-    else begin error_count++; $error("Reset (%s): queue still advertises data after reset", what); end
+    `CHECK(!o_read_ready,
+           ("Reset (%s): queue still advertises data after reset", what));
   end
 endtask
 
@@ -59,8 +59,8 @@ task automatic refill_and_drain_check(input string what);
     for (int i = 0; i < QUEUE_SIZE; i++) begin
       dequeue();
     end
-    assert (!o_read_ready)
-    else begin error_count++; $error("Reset (%s): queue did not empty after %0d dequeues", what, QUEUE_SIZE); end
+    `CHECK(!o_read_ready,
+           ("Reset (%s): queue did not empty after %0d dequeues", what, QUEUE_SIZE));
   end
 endtask
 
@@ -74,8 +74,9 @@ task automatic drain_and_compare(input string what);
     for (int i = 0; i < held; i++) begin
       dequeue();
     end
-    assert (ref_queue_size == 0 && !o_read_ready)
-    else begin error_count++; $error("Sequence (%s): queue did not empty (model %0d, o_read_ready=%0b)", what, ref_queue_size, o_read_ready); end
+    `CHECK(ref_queue_size == 0 && !o_read_ready,
+           ("Sequence (%s): queue did not empty (model %0d, o_read_ready=%0b)", what,
+            ref_queue_size, o_read_ready));
   end
 endtask
 
@@ -105,19 +106,19 @@ task automatic check_readies_independent(input string where);
     rd0 = o_read_ready;
 
     i_wrt = 1; i_read = 0; i_data = rand_value(); #1;
-    assert (o_write_ready == wr0 && o_read_ready == rd0)
-    else begin error_count++; $error("Ready independence (%s): an enqueue request moved the readies {w=%0b,r=%0b} -> {w=%0b,r=%0b}",
-                                     where, wr0, rd0, o_write_ready, o_read_ready); end
+    `CHECK(o_write_ready == wr0 && o_read_ready == rd0,
+           ("Ready independence (%s): an enqueue moved the readies {w=%0b,r=%0b} -> {w=%0b,r=%0b}",
+            where, wr0, rd0, o_write_ready, o_read_ready));
 
     i_wrt = 0; i_read = 1; #1;
-    assert (o_write_ready == wr0 && o_read_ready == rd0)
-    else begin error_count++; $error("Ready independence (%s): a dequeue request moved the readies {w=%0b,r=%0b} -> {w=%0b,r=%0b}",
-                                     where, wr0, rd0, o_write_ready, o_read_ready); end
+    `CHECK(o_write_ready == wr0 && o_read_ready == rd0,
+           ("Ready independence (%s): a dequeue moved the readies {w=%0b,r=%0b} -> {w=%0b,r=%0b}",
+            where, wr0, rd0, o_write_ready, o_read_ready));
 
     i_wrt = 1; i_read = 1; #1;
-    assert (o_write_ready == wr0 && o_read_ready == rd0)
-    else begin error_count++; $error("Ready independence (%s): a replace request moved the readies {w=%0b,r=%0b} -> {w=%0b,r=%0b}",
-                                     where, wr0, rd0, o_write_ready, o_read_ready); end
+    `CHECK(o_write_ready == wr0 && o_read_ready == rd0,
+           ("Ready independence (%s): a replace moved the readies {w=%0b,r=%0b} -> {w=%0b,r=%0b}",
+            where, wr0, rd0, o_write_ready, o_read_ready));
 
     clear_cmd();
     @(negedge i_CLK);  // cross the posedge with the command lines clear
@@ -135,10 +136,10 @@ task automatic check_inert(input logic wrt, input logic read, input string what)
     wr_before   = o_write_ready;
     rd_before   = o_read_ready;
     poke(wrt, read, rand_value());
-    assert (o_data == head_before)
-    else begin error_count++; $error("Inert (%s): head moved %d -> %d", what, head_before, o_data); end
-    assert (o_write_ready == wr_before && o_read_ready == rd_before)
-    else begin error_count++; $error("Inert (%s): readies moved {w=%0b,r=%0b} -> {w=%0b,r=%0b}",
-                                     what, wr_before, rd_before, o_write_ready, o_read_ready); end
+    `CHECK(o_data == head_before,
+           ("Inert (%s): head moved %d -> %d", what, head_before, o_data));
+    `CHECK(o_write_ready == wr_before && o_read_ready == rd_before,
+           ("Inert (%s): readies moved {w=%0b,r=%0b} -> {w=%0b,r=%0b}",
+            what, wr_before, rd_before, o_write_ready, o_read_ready));
   end
 endtask

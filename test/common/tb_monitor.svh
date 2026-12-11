@@ -6,16 +6,16 @@
 // ready must be honest and a high o_read_ready must present the head; either may stall.
 task automatic mon_check();
   if (placeholders > 0) begin
-    assert (!o_read_ready)
-    else begin error_count++; $error("Monitor: o_read_ready high with %0d placeholder(s) resident", placeholders); end
+    `CHECK(!o_read_ready,
+           ("Monitor: o_read_ready high with %0d placeholder(s) resident", placeholders));
   end else begin
-    assert (!(o_read_ready && ref_queue_size == 0))
-    else begin error_count++; $error("Monitor: o_read_ready high on an empty model"); end
-    assert (!(`TB_TRACKS_FULL && o_write_ready && ref_queue_size == `TB_CAPACITY))
-    else begin error_count++; $error("Monitor: o_write_ready high on a full model"); end
+    `CHECK(!(o_read_ready && ref_queue_size == 0),
+           ("Monitor: o_read_ready high on an empty model"));
+    `CHECK(!(`TB_TRACKS_FULL && o_write_ready && ref_queue_size == `TB_CAPACITY),
+           ("Monitor: o_write_ready high on a full model"));
     if (o_read_ready && ref_queue_size > 0)
-      assert (o_data == ref_queue[0])
-      else begin error_count++; $error("Monitor: head %0d, expected %0d", o_data, ref_queue[0]); end
+      `CHECK(o_data == ref_queue[0],
+             ("Monitor: head %0d, expected %0d", o_data, ref_queue[0]));
   end
 endtask
 
