@@ -78,18 +78,6 @@ module hwpq_spec #(
     if (!ENQ_ENA) begin : g_replace_only
       am_no_enqueue_cmd : assume property (@(posedge i_CLK) disable iff (!i_RSTn)
           !cmd_enqueue);
-
-      // The head must never be one of the all-ones placeholders the build resets
-      // into. A replace-only queue boots full of them with size 0, and a payload
-      // sorts BELOW them, so during the fill phase the queue advertises as its
-      // maximum a value the caller never inserted.
-      //
-      // Nothing else here catches it. a_head_is_max passes throughout, because
-      // all-ones genuinely does outrank everything resident, and the occupancy
-      // properties catch only the downstream consequence. Interface-only, so it
-      // stays portable across every replace-only build.
-      a_head_not_placeholder : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
-          settled && o_read_ready |-> o_data != '1);
     end
 
   endgenerate
@@ -182,8 +170,13 @@ module hwpq_spec #(
   // Read liveness starts once the fill is done; constant 1 in enqueue-capable builds.
   wire fill_done = ENQ_ENA || filled;
 
-  a_occ_bounded : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
-      settled |-> occ <= OCC_W'(CAPACITY));
+  // Where !o_write_ready means full, a_write_ready_honest and a_head_is_element bound occ.
+  generate
+    if (!HAS_FULL) begin : g_occ_bounded
+      a_occ_bounded : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
+          settled |-> occ <= OCC_W'(CAPACITY));
+    end
+  endgenerate
 
   // The readies are honest when high, and exact once the caller has been quiet for MAX_SETTLE
   // cycles.
@@ -212,14 +205,12 @@ module hwpq_spec #(
   // should hold. `tv` is an unconstrained constant, so proving the properties for it proves
   // them for every value at once.
 
-  // The three asserts are complete together. Let h be o_data:
+  // Complete together. Let h be o_data, offered while o_read_ready:
+  //   a_head_is_element says h is not a sentinel.
   //   a_head_is_max says h >= every resident value.
   //   a_head_present, contrapositive, says h is itself resident (take tv = h).
-  //   Together: h is resident AND outranks everything resident, which is
-  //   exactly "the head is the maximum"
-  //   a_no_loss closes the escape hatch: both of the others are guarded on
-  //   o_read_ready, so without it a DUT that eats an element and then reports
-  //   empty satisfies them vacuously.
+  // Both tracked asserts are guarded on o_read_ready; a_read_ready_live stops a DUT that
+  // loses an element from passing them by reporting empty.
 
   // Deliberately undriven, so the tool is free to pick any value and must make
   // the properties hold for all of them. An undriven net plus a stability
@@ -264,9 +255,10 @@ module hwpq_spec #(
     else cnt <= cnt_next;
   end
 
-  // no silent loss: if a copy should be resident, the DUT must not claim empty
-  a_no_loss : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
-      quiet && fill_done && cnt > 0 |-> o_read_ready);
+  // The tracked asserts cannot see a sentinel head: neither can be tv, and all-ones passes
+  // a_head_is_max.
+  a_head_is_element : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
+      o_read_ready |-> head_is_element);
 
   // the head outranks everything resident
   a_head_is_max : assert property (@(posedge i_CLK) disable iff (!i_RSTn)

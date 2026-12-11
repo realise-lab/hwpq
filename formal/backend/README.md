@@ -63,7 +63,7 @@ whose outputs the tool leaves free, including operators it black-boxes on its ow
 should disable automatic black-boxing at elaboration.
 
 Property names must be the full dotted path ending in the property's own name
-(`...u_spec.a_no_loss`). `verdict.tcl` matches expected counterexamples on the
+(`...u_spec.a_head_is_max`). `verdict.tcl` matches expected counterexamples on the
 last dotted component, and `regress.sh` greps for `.<name>`; a backend that
 returns bare names makes every `cex:` row read NOT CAUGHT.
 

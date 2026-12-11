@@ -203,8 +203,8 @@ module hwpq_bram_tree_pipelined_aux #(
   // Is the DESIGN wrong, or is the spec's model of it wrong?
   // ---------------------------------------------------------------------------
   //
-  // The portable occupancy, a_no_loss, a_head_is_max, a_head_present and
-  // a_head_not_placeholder properties fail together. That is either one cause or
+  // The portable occupancy, a_head_is_max, a_head_present and a_head_is_element
+  // properties fail together. That is either one cause or
   // several, and the spec cannot tell which, because everything it knows comes
   // through the same six ports.
   //
