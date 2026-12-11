@@ -65,6 +65,7 @@
 `ifndef TB_CAPACITY
   `define TB_CAPACITY QUEUE_SIZE
 `endif
+localparam int CAPACITY = `TB_CAPACITY;
 
 `ifndef TB_READ_RECOVERY
   `define TB_READ_RECOVERY 0
@@ -94,11 +95,16 @@ int                    error_count = 0;
 // The one failure path. msg is a parenthesized $error argument list. X or Z fails.
 `define CHECK(cond, msg) begin if ((cond) !== 1'b1) begin error_count++; $error msg; end end
 
-typedef enum int {
-  ENQUEUE = 1,
-  DEQUEUE = 2,
-  REPLACE = 3
-} operation_t;
+typedef enum {OP_NONE, OP_ENQ, OP_DEQ, OP_REP} op_t;
+
+function automatic string op_name(input op_t op);
+  case (op)
+    OP_ENQ:  return "enqueue";
+    OP_DEQ:  return "dequeue";
+    OP_REP:  return "replace";
+    default: return "none";
+  endcase
+endfunction
 
 always #5 i_CLK <= ~i_CLK;
 
@@ -131,7 +137,6 @@ initial begin
   i_wrt  = 0;
   i_read = 0;
   i_data = 0;
-  ref_queue_prev = {};
 
   apply_reset();
 

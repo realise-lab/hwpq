@@ -48,7 +48,7 @@ localparam int SETTLE_TIMEOUT = 10000;
 task automatic poll_settled();
   int guard;
   guard = 0;
-  if (fill_complete()) begin
+  if ((mdl_placeholders == 0)) begin
     while (!readies_exact()) begin
       check_readies_honest("stalled");
       @(negedge i_CLK);
@@ -56,7 +56,7 @@ task automatic poll_settled();
       if (guard > SETTLE_TIMEOUT) begin
         error_count++;
         $error("poll_settled: readies never matched the model after %0d cycles (o_write_ready=%0b o_read_ready=%0b, model %0d of %0d)",
-               SETTLE_TIMEOUT, o_write_ready, o_read_ready, ref_queue_size, `TB_CAPACITY);
+               SETTLE_TIMEOUT, o_write_ready, o_read_ready, mdl_size(), `TB_CAPACITY);
         end_run();
       end
     end
@@ -94,7 +94,7 @@ task automatic enqueue(input logic [DATA_WIDTH-1:0] value);
     check_readies("before enqueue");
     // The MODEL decides whether there is room; o_write_ready is asserted against
     // that decision rather than consulted for it.
-    if (ref_queue_size != `TB_CAPACITY) begin
+    if (mdl_size() != `TB_CAPACITY) begin
       i_wrt  = 1;
       i_read = 0;
       i_data = value;
@@ -116,7 +116,7 @@ task automatic dequeue();
     check_readies("before dequeue");
     // The MODEL decides whether there is data; o_read_ready is asserted against
     // that decision rather than consulted for it.
-    if (ref_queue_size != 0) begin
+    if (mdl_size() != 0) begin
       i_wrt  = 0;
       i_read = 1;
       i_data = 0;
@@ -203,13 +203,13 @@ endtask
 // Assert reset `delay` negedges after a command is captured, so it lands INSIDE
 // the settle window rather than between operations. delay=0 is the negedge
 // immediately following the capture edge.
-task automatic reset_during(input operation_t op, input int delay);
+task automatic reset_during(input op_t op, input int delay);
   begin
     poll_settled();
     case (op)
-      ENQUEUE: begin i_wrt = 1; i_read = 0; i_data = rand_value(); end
-      DEQUEUE: begin i_wrt = 0; i_read = 1; i_data = 0;                       end
-      REPLACE: begin i_wrt = 1; i_read = 1; i_data = rand_value(); end
+      OP_ENQ: begin i_wrt = 1; i_read = 0; i_data = rand_value(); end
+      OP_DEQ: begin i_wrt = 0; i_read = 1; i_data = 0;                       end
+      OP_REP: begin i_wrt = 1; i_read = 1; i_data = rand_value(); end
     endcase
     @(posedge i_CLK);  // the DUT captures the command here
     @(negedge i_CLK);
@@ -230,15 +230,15 @@ endtask
 // Hold valid until the DUT raises ready, then let the transfer happen.
 // Ready is sampled at the negedge with valid still asserted, so a DUT that
 // lowers ready in response to the request never comes back and the guard fires.
-task automatic master_op(input operation_t op, input logic [DATA_WIDTH-1:0] value);
+task automatic master_op(input op_t op, input logic [DATA_WIDTH-1:0] value);
   int   guard;
   logic ready;
   begin
     poll_settled();
     case (op)
-      ENQUEUE: begin i_wrt = 1; i_read = 0; end
-      DEQUEUE: begin i_wrt = 0; i_read = 1; end
-      REPLACE: begin i_wrt = 1; i_read = 1; end
+      OP_ENQ: begin i_wrt = 1; i_read = 0; end
+      OP_DEQ: begin i_wrt = 0; i_read = 1; end
+      OP_REP: begin i_wrt = 1; i_read = 1; end
     endcase
     i_data = value;
     // Settle the combinational cone BEFORE sampling. Reading a ready in the same
@@ -253,16 +253,16 @@ task automatic master_op(input operation_t op, input logic [DATA_WIDTH-1:0] valu
     while (!ready) begin
       // replace needs a known head, or room when empty; a replace-only build takes it on
       // either ready
-      ready = (op == ENQUEUE) ? o_write_ready :
-              (op == DEQUEUE) ? o_read_ready  :
-              ENQ_ENA ? (o_read_ready || (ref_queue_size == 0 && o_write_ready)) : settled;
+      ready = (op == OP_ENQ) ? o_write_ready :
+              (op == OP_DEQ) ? o_read_ready  :
+              ENQ_ENA ? (o_read_ready || (mdl_size() == 0 && o_write_ready)) : settled;
       if (!ready) begin
         @(negedge i_CLK);
         guard++;
         if (guard > SETTLE_TIMEOUT) begin
           error_count++;
-          $error("master_op: DUT never raised ready with valid held (op=%0d, o_write_ready=%0b o_read_ready=%0b): a ready derived from the request deadlocks a conventional master",
-                 op, o_write_ready, o_read_ready);
+          $error("master_op: DUT never raised ready with the %s held (w=%0b r=%0b)",
+                 op_name(op), o_write_ready, o_read_ready);
           end_run();
         end
       end
@@ -271,7 +271,7 @@ task automatic master_op(input operation_t op, input logic [DATA_WIDTH-1:0] valu
     @(posedge i_CLK);  // ready was high at the preceding negedge: transfer here
     @(negedge i_CLK);
     clear_cmd();
-    if (op != ENQUEUE) read_recovery();
+    if (op != OP_ENQ) read_recovery();
   end
 endtask
 

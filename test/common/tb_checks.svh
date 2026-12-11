@@ -4,15 +4,15 @@
 // The readies say exactly what the model holds. This, not settled, is the quiescent point:
 // each ready may stall alone, so neither one being high says the other is accurate.
 function automatic bit readies_exact();
-  return (o_read_ready == (ref_queue_size != 0)) &&
-         (!`TB_TRACKS_FULL || o_write_ready == (ref_queue_size != `TB_CAPACITY));
+  return (o_read_ready == (mdl_size() != 0)) &&
+         (!`TB_TRACKS_FULL || o_write_ready == (mdl_size() != `TB_CAPACITY));
 endfunction
 
 // A stalled ready is allowed; a high one that the model contradicts is not.
 task automatic check_readies_honest(input string where);
-  `CHECK(!(o_read_ready && ref_queue_size == 0),
+  `CHECK(!(o_read_ready && mdl_size() == 0),
          ("Readies (%s): o_read_ready high on an empty model", where));
-  `CHECK(!(`TB_TRACKS_FULL && o_write_ready && ref_queue_size == `TB_CAPACITY),
+  `CHECK(!(`TB_TRACKS_FULL && o_write_ready && mdl_size() == `TB_CAPACITY),
          ("Readies (%s): o_write_ready high on a full model", where));
 endtask
 
@@ -24,18 +24,18 @@ task automatic check_readies(input string where);
     // formal proves exactly this for the tree family: a_timer_is_sound in
     // formal/spec/hwpq_tree_aux.sv establishes head_valid |-> heap_holds.
     `TB_CHECK_INTERNAL
-    if (fill_complete()) begin
-      `CHECK(o_read_ready == (ref_queue_size != 0),
+    if ((mdl_placeholders == 0)) begin
+      `CHECK(o_read_ready == (mdl_size() != 0),
              ("Readies (%s): o_read_ready=%0b but the model holds %0d element(s)",
-              where, o_read_ready, ref_queue_size));
+              where, o_read_ready, mdl_size()));
       // Empty and idle, the head reads 0.
-      if (ref_queue_size == 0)
+      if (mdl_size() == 0)
         `CHECK(o_data == '0,
                ("Readies (%s): empty queue, head %0d", where, o_data));
       if (`TB_TRACKS_FULL) begin
-        `CHECK(o_write_ready == (ref_queue_size != `TB_CAPACITY),
+        `CHECK(o_write_ready == (mdl_size() != `TB_CAPACITY),
                ("Readies (%s): o_write_ready=%0b but the model holds %0d of %0d",
-                where, o_write_ready, ref_queue_size, `TB_CAPACITY));
+                where, o_write_ready, mdl_size(), `TB_CAPACITY));
       end
     end
   end
@@ -70,13 +70,13 @@ task automatic drain_and_compare(input string what);
   int held;
   begin
     poll_settled();
-    held = ref_queue_size;
+    held = mdl_size();
     for (int i = 0; i < held; i++) begin
       dequeue();
     end
-    `CHECK(ref_queue_size == 0 && !o_read_ready,
+    `CHECK(mdl_size() == 0 && !o_read_ready,
            ("Sequence (%s): queue did not empty (model %0d, o_read_ready=%0b)", what,
-            ref_queue_size, o_read_ready));
+            mdl_size(), o_read_ready));
   end
 endtask
 

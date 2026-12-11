@@ -1,9 +1,13 @@
 // Test programs for the shared testbench, run in order by hwpq_tb_common.svh.
 
+logic [DATA_WIDTH-1:0] ref_queue_prev [$];
+int                    ref_queue_prev_size = 0;
+logic [DATA_WIDTH-1:0] o_data_prev;
+
 int stress_test_iters = 100 >  2 * QUEUE_SIZE ? 100 : 2 * QUEUE_SIZE;
 
 // One sub-case: start clean, fill, reset at the point under test, verify.
-task automatic reset_case(input operation_t op, input int delay, input int predrain, input string what);
+task automatic reset_case(input op_t op, input int delay, input int predrain, input string what);
   begin
     apply_reset();
     refill_after_reset();
@@ -53,14 +57,14 @@ task automatic test_enq_enabled();
       if (i == stress_test_iters / 2) drain_compare_refill("mid-stress, ENQ_ENA=1");
       random_operation = rand_range(1, 3);
       case (random_operation)
-        ENQUEUE: begin
+        OP_ENQ: begin
           random_value = rand_value();
           enqueue(random_value);
         end
-        DEQUEUE: begin
+        OP_DEQ: begin
           dequeue();
         end
-        REPLACE: begin
+        OP_REP: begin
           random_value = rand_value();
           replace(random_value);
         end
@@ -92,8 +96,8 @@ task automatic test_enq_disabled();
 
     $display("\nTest Case 6: Enqueue Test (ENQ_ENA disabled — should be a no-op)");
     o_data_prev         = o_data;
-    ref_queue_prev      = ref_queue;
-    ref_queue_prev_size = ref_queue_size;
+    ref_queue_prev      = mdl_q;
+    ref_queue_prev_size = mdl_size();
     for (int i = 0; i < QUEUE_SIZE / 2; i++) begin
       random_value = rand_value();
       enqueue(random_value);
@@ -103,11 +107,11 @@ task automatic test_enq_disabled();
     begin
       bit error_flag;
       error_flag = 0;
-      if (ref_queue_size != ref_queue_prev_size) begin
+      if (mdl_size() != ref_queue_prev_size) begin
         error_flag = 1;
       end else begin
-        for (int i = 0; i < ref_queue_size; i++)
-          if (ref_queue[i] != ref_queue_prev[i]) error_flag = 1;
+        for (int i = 0; i < mdl_size(); i++)
+          if (mdl_q[i] != ref_queue_prev[i]) error_flag = 1;
       end
       `CHECK(!error_flag,
              ("The queue should not have changed!"));
@@ -126,10 +130,10 @@ task automatic test_enq_disabled();
       if (i == stress_test_iters / 2) drain_compare_refill("mid-stress, ENQ_ENA=0");
       random_operation = rand_range(2, 3);
       case (random_operation)
-        DEQUEUE: begin
+        OP_DEQ: begin
           dequeue();
         end
-        REPLACE: begin
+        OP_REP: begin
           random_value = rand_value();
           replace(random_value);
         end
@@ -153,13 +157,13 @@ task automatic test_reset_midstream();
     for (int d = 0; d < 3; d++) begin
       int delay;
       delay = (d == 2) ? 3 : d;
-      reset_case(DEQUEUE, delay, 0, $sformatf("mid-dequeue, delay %0d", delay));
-      reset_case(REPLACE, delay, 0, $sformatf("mid-replace, delay %0d", delay));
+      reset_case(OP_DEQ, delay, 0, $sformatf("mid-dequeue, delay %0d", delay));
+      reset_case(OP_REP, delay, 0, $sformatf("mid-replace, delay %0d", delay));
       // An enqueue on a full queue is refused, so make room first. ENQ_ENA=0
       // DUTs have no enqueue datapath and a half-filled one sits behind the
       // fill-before-read contract, so this arm is enqueue-capable builds only.
       if (ENQ_ENA)
-        reset_case(ENQUEUE, delay, QUEUE_SIZE / 2, $sformatf("mid-enqueue, delay %0d", delay));
+        reset_case(OP_ENQ, delay, QUEUE_SIZE / 2, $sformatf("mid-enqueue, delay %0d", delay));
     end
   end
 endtask
@@ -187,7 +191,7 @@ task automatic test_impolite();
     $display("\nTest Case 10: Commands the DUT says it will not accept");
 
     // A dequeue on an empty queue. ENQ_ENA=1 boots all-zero; ENQ_ENA=0 boots
-    // physically full of '1 placeholders but logically empty and gates
+    // physically full of '1 mdl_placeholders but logically empty and gates
     // o_read_ready on the head not being one. Both must refuse the read.
     apply_reset();
     `CHECK(!o_read_ready,
@@ -226,13 +230,13 @@ task automatic test_narrow_alphabet();
     for (int i = 0; i < stress_test_iters; i++) begin
       random_operation = ENQ_ENA ? rand_range(1, 3) : rand_range(2, 3);
       case (random_operation)
-        ENQUEUE: begin
+        OP_ENQ: begin
           enqueue(rand_value());
         end
-        DEQUEUE: begin
+        OP_DEQ: begin
           dequeue();
         end
-        REPLACE: begin
+        OP_REP: begin
           replace(rand_value());
         end
       endcase
@@ -259,19 +263,19 @@ task automatic test_ready_valid_master();
     for (int i = 0; i < stress_test_iters; i++) begin
       // The model decides which command is legal, as everywhere else.
       random_operation = ENQ_ENA ? rand_range(1, 3) : rand_range(2, 3);
-      if (random_operation == ENQUEUE && ref_queue_size == `TB_CAPACITY) random_operation = REPLACE;
-      if (random_operation == DEQUEUE && ref_queue_size == 0)            random_operation = REPLACE;
+      if (random_operation == OP_ENQ && mdl_size() == `TB_CAPACITY) random_operation = OP_REP;
+      if (random_operation == OP_DEQ && mdl_size() == 0)            random_operation = OP_REP;
 
       random_value = rand_value();
       case (random_operation)
-        ENQUEUE: begin
-          master_op(ENQUEUE, random_value);
+        OP_ENQ: begin
+          master_op(OP_ENQ, random_value);
         end
-        DEQUEUE: begin
-          master_op(DEQUEUE, random_value);
+        OP_DEQ: begin
+          master_op(OP_DEQ, random_value);
         end
-        REPLACE: begin
-          master_op(REPLACE, random_value);
+        OP_REP: begin
+          master_op(OP_REP, random_value);
         end
       endcase
 
@@ -350,12 +354,12 @@ task automatic test_read_recovery();
     apply_reset();
     for (int i = 0; i < `TB_CAPACITY / 2; i++) enqueue(rand_value());
     for (int i = 0; i < 20 * stress_test_iters; i++) begin
-      if (ref_queue_size == 0)
+      if (mdl_size() == 0)
         enqueue(rand_value());
       else if (rand_range(0, 3) == 0)
         dequeue();
       else
-        read_then_write(ref_queue_size != `TB_CAPACITY && rand_range(0, 1),
+        read_then_write(mdl_size() != `TB_CAPACITY && rand_range(0, 1),
                         rand_value(), rand_value());
     end
     drain_and_compare("read recovery");

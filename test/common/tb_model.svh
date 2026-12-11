@@ -1,61 +1,53 @@
-// Reference model for the shared testbench: the expected queue, held sorted, head first.
+// Reference model: an untimed priority queue, changed once per accepted command.
 
-logic [DATA_WIDTH-1:0] ref_queue [$:QUEUE_SIZE-1];
-int                    ref_queue_size = 0;
+// Held head first. Unbounded, so an over-acceptance shows rather than being dropped.
+logic [DATA_WIDTH-1:0] mdl_q [$];
 
-// '1 placeholders still resident. An ENQ_ENA=0 DUT boots physically full of them while logically
-// empty; each replace evicts one, and o_read_ready stays low while any remain, gated on the head.
-int placeholders = ENQ_ENA ? 0 : QUEUE_SIZE;
+// '1 placeholders still resident: a replace-only build boots holding QUEUE_SIZE of them.
+int mdl_placeholders;
 
-// The readies are checked against the model only once no placeholder is resident.
-function automatic bit fill_complete();
-  return placeholders == 0;
+task automatic mdl_reset();
+  mdl_q = {};
+  mdl_placeholders = ENQ_ENA ? 0 : QUEUE_SIZE;
+endtask
+
+function automatic int mdl_size();
+  return mdl_q.size();
 endfunction
 
-logic [DATA_WIDTH-1:0] ref_queue_prev [$:QUEUE_SIZE-1];
-int                    ref_queue_prev_size = 0;
+function automatic bit mdl_empty();
+  return mdl_q.size() == 0;
+endfunction
 
-logic [DATA_WIDTH-1:0] o_data_prev;
+function automatic bit mdl_full();
+  return mdl_q.size() >= CAPACITY;
+endfunction
 
-//  Reference-model helpers
+function automatic logic [DATA_WIDTH-1:0] mdl_head();
+  return mdl_empty() ? '0 : mdl_q[0];
+endfunction
 
-// Insertion sort: linear when one element is out of place, as after every single command.
-task automatic rsort();  // descending: ref_queue[0] is the max (head)
-  logic [DATA_WIDTH-1:0] v;
-  int j;
-  for (int i = 1; i < ref_queue_size; i++) begin
-    v = ref_queue[i];
-    for (j = i - 1; j >= 0 && ref_queue[j] < v; j--) ref_queue[j+1] = ref_queue[j];
-    ref_queue[j+1] = v;
-  end
+task automatic mdl_push(input logic [DATA_WIDTH-1:0] v);
+  int i;
+  i = 0;
+  while (i < mdl_q.size() && mdl_q[i] >= v) i++;
+  mdl_q.insert(i, v);
 endtask
 
-// After a reset the model holds nothing in BOTH builds: an ENQ_ENA=0 DUT boots
-// physically full of '1 placeholders but logically empty.
-task automatic model_reset();
-  begin
-    ref_queue      = {};
-    ref_queue_size = 0;
-    placeholders   = ENQ_ENA ? 0 : QUEUE_SIZE;
-  end
+task automatic mdl_pop();
+  if (!mdl_empty()) mdl_q.delete(0);
 endtask
 
-task automatic model_push(input logic [DATA_WIDTH-1:0] value);
-  ref_queue[ref_queue_size] = value;
-  ref_queue_size++;
-  rsort();
-endtask
-
-task automatic model_pop();
-  for (int i = 0; i < ref_queue_size - 1; i++) ref_queue[i] = ref_queue[i+1];
-  ref_queue[ref_queue_size-1] = '0;
-  ref_queue_size--;
-endtask
-
-// Pop the head and push the value. The head is a placeholder while any remain, and on an empty
-// queue there is nothing to pop, so both of those cases are a plain insert.
-task automatic model_replace(input logic [DATA_WIDTH-1:0] value);
-  if (placeholders > 0) placeholders--;
-  else if (ref_queue_size > 0) model_pop();
-  model_push(value);
+// A replace evicts a placeholder while any remain, else the head if there is one, then inserts.
+task automatic mdl_apply(input op_t op, input logic [DATA_WIDTH-1:0] v);
+  case (op)
+    OP_ENQ: mdl_push(v);
+    OP_DEQ: mdl_pop();
+    OP_REP: begin
+      if (mdl_placeholders > 0) mdl_placeholders--;
+      else                      mdl_pop();
+      mdl_push(v);
+    end
+    default: ;
+  endcase
 endtask
