@@ -48,7 +48,7 @@ TESTS=(
   "bram_tree_pipelined|hwpq/bram_tree_pipelined/test/bram_tree_pipelined_tb.sv|bram_tree_pipelined_tb"
   # Sized by defines: the default build is too large to simulate. A tree count that is not a
   # power of two exercises the rotation's modular wrap and the max tree's padded leaves.
-  "hybrid_systolic_bram_heap|hwpq/hybrid_systolic_bram_heap/test/hybrid_systolic_heap_tb.sv|hybrid_systolic_heap_tb|-DHYBRID_TREE_COUNT=11 -DHYBRID_BRAM_TREE_QUEUE_SIZE=31 -DHYBRID_DATA_WIDTH=16"
+  "hybrid_systolic_bram_heap|hwpq/hybrid_systolic_bram_heap/test/hybrid_systolic_heap_tb.sv|hybrid_systolic_heap_tb|-DHYBRID_TREE_COUNT=5 -DHYBRID_BRAM_TREE_QUEUE_SIZE=15 -DHYBRID_DATA_WIDTH=16"
 )
 
 # The size grid: each entry reruns a testbench above with other sizes. QUEUE_SIZE is even for the
@@ -75,6 +75,7 @@ GRID_TESTS=(
   "bram_tree_pipelined|hwpq/bram_tree_pipelined/test/bram_tree_pipelined_tb.sv|bram_tree_pipelined_tb|-DTB_QUEUE_SIZE=7"
   "bram_tree_pipelined|hwpq/bram_tree_pipelined/test/bram_tree_pipelined_tb.sv|bram_tree_pipelined_tb|-DTB_QUEUE_SIZE=63"
   "hybrid_systolic_bram_heap|hwpq/hybrid_systolic_bram_heap/test/hybrid_systolic_heap_tb.sv|hybrid_systolic_heap_tb|-DHYBRID_TREE_COUNT=3 -DHYBRID_BRAM_TREE_QUEUE_SIZE=7 -DHYBRID_SYSTOLIC_QUEUE_SIZE=8 -DHYBRID_DATA_WIDTH=8"
+  "hybrid_systolic_bram_heap|hwpq/hybrid_systolic_bram_heap/test/hybrid_systolic_heap_tb.sv|hybrid_systolic_heap_tb|-DHYBRID_TREE_COUNT=11 -DHYBRID_BRAM_TREE_QUEUE_SIZE=31 -DHYBRID_DATA_WIDTH=16"
   "hybrid_systolic_bram_heap|hwpq/hybrid_systolic_bram_heap/test/hybrid_systolic_heap_tb.sv|hybrid_systolic_heap_tb|-DHYBRID_TREE_COUNT=11 -DHYBRID_BRAM_TREE_QUEUE_SIZE=31 -DHYBRID_DATA_WIDTH=16 -DHYBRID_GEN_W=1"
   "hybrid_systolic_bram_heap|hwpq/hybrid_systolic_bram_heap/test/hybrid_systolic_heap_tb.sv|hybrid_systolic_heap_tb|-DHYBRID_TREE_COUNT=3 -DHYBRID_BRAM_TREE_QUEUE_SIZE=7 -DHYBRID_SYSTOLIC_QUEUE_SIZE=6 -DHYBRID_DATA_WIDTH=8 -DHYBRID_GEN_W=1"
 )
