@@ -27,7 +27,7 @@
 // one BRAM level: an unpacked-array port cannot be generated over a parameter,
 // so each level would need its own port. Proof sizes are pinned per module.
 
-module hwpq_bram_aux #(
+module hwpq_bram_tree_pipelined_aux #(
     parameter int QUEUE_SIZE   = 7,
     parameter int DATA_WIDTH   = 3,
     parameter int TREE_DEPTH   = 3,

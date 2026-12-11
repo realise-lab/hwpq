@@ -1,4 +1,4 @@
-// Attaches hwpq_spec and hwpq_bram_aux to bram_tree_pipelined.
+// Attaches hwpq_spec and hwpq_bram_tree_pipelined_aux to bram_tree_pipelined.
 //
 // Port-map and parameters are written out explicitly rather than with `.*`.
 //
@@ -7,7 +7,7 @@
 // populated queue is size-neutral. o_write_ready is sift_done, so it reports
 // quiescence and never capacity: !o_write_ready does not mean full. Capacity is
 // still QUEUE_SIZE, reached by evicting every placeholder, which keeps
-// a_occ_bounded meaningful. hwpq_bram_aux states what the port does mean
+// a_occ_bounded meaningful. hwpq_bram_tree_pipelined_aux states what the port does mean
 // (a_wready_is_quiescence) and carries the two covers HAS_FULL=0 drops.
 //
 // MAX_SETTLE is the longer of the reset fill (NODES_NEEDED+2 cycles) and a walk
@@ -35,7 +35,7 @@ bind bram_tree_pipelined hwpq_spec #(
 // i_init_RSTn to tell the first reset from a later one, and that signal exists
 // only one level up. Everything from the design arrives by hierarchical
 // reference through these port connections.
-bind hwpq_rst_bram_tree_pipelined hwpq_bram_aux #(
+bind hwpq_rst_bram_tree_pipelined hwpq_bram_tree_pipelined_aux #(
     .QUEUE_SIZE   (QUEUE_SIZE),
     .DATA_WIDTH   (DATA_WIDTH),
     .TREE_DEPTH   (3),
