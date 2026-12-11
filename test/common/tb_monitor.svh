@@ -1,35 +1,32 @@
-// Monitor for the shared testbench, the only writer of the model. At every clock edge it decides
-// from the pins whether a command was accepted, by the rule the formal spec uses, and applies it.
-// The readies depend on state only, so the values driven at the negedge are the ones this edge sees.
+// Monitor: at every edge decides from the pins whether a command was accepted, by the spec's rule,
+// and is the only writer of the model. It runs in the active region of the posedge, before the
+// DUT's nonblocking updates land, so it sees the pins as the DUT sampled them.
 
-// The outputs held since the last edge, against the model before this edge's command. A high
-// ready must be honest and a high o_read_ready must present the head; either may stall.
-task automatic mon_check();
-  if (mdl_placeholders > 0) begin
-    `CHECK(!o_read_ready,
-           ("Monitor: o_read_ready high with %0d placeholder(s) resident", mdl_placeholders));
-  end else begin
-    `CHECK(!(o_read_ready && mdl_size() == 0),
-           ("Monitor: o_read_ready high on an empty model"));
-    `CHECK(!(`TB_TRACKS_FULL && o_write_ready && mdl_size() == `TB_CAPACITY),
-           ("Monitor: o_write_ready high on a full model"));
-    if (o_read_ready && mdl_size() > 0)
-      `CHECK(o_data == mdl_head(),
-             ("Monitor: head %0d, expected %0d", o_data, mdl_head()));
-  end
-endtask
+int mon_quiet = 0;  // edges since the last accepted command or reset
+
+// The spec's acceptance rule: an enqueue on o_write_ready where there is an enqueue path, a
+// dequeue on o_read_ready, a replace on o_read_ready, or on o_write_ready when empty; a
+// replace-only build takes a replace on either ready.
+function automatic op_t mon_accepted();
+  op_t op;
+  op = pins_op();
+  if (!pins_could_take(op))                                  return OP_NONE;
+  if (op == OP_ENQ && !ENQ_ENA)                              return OP_NONE;
+  if (op == OP_REP && ENQ_ENA && !o_read_ready && !mdl_empty()) return OP_NONE;
+  return op;
+endfunction
 
 always @(posedge i_CLK or negedge i_RSTn) begin
-  if (!i_RSTn) begin
+  op_t acc;
+  bit  idle;
+  idle = chk_readies_exact();
+  if (i_RSTn !== 1'b1) begin
     mdl_reset();
+    mon_quiet = 0;
   end else begin
-    mon_check();
-    if (i_wrt && !i_read && ENQ_ENA && o_write_ready)
-      mdl_apply(OP_ENQ, i_data);
-    else if (!i_wrt && i_read && o_read_ready)
-      mdl_apply(OP_DEQ, '0);
-    else if (i_wrt && i_read &&
-             (ENQ_ENA ? (o_read_ready || (mdl_size() == 0 && o_write_ready)) : settled))
-      mdl_apply(OP_REP, i_data);
+    chk_edge(mon_quiet, idle);
+    acc = mon_accepted();
+    mdl_apply(acc, i_data);
+    mon_quiet = acc == OP_NONE ? mon_quiet + 1 : 0;
   end
 end

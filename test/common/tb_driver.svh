@@ -49,7 +49,7 @@ task automatic poll_settled();
   int guard;
   guard = 0;
   if ((mdl_placeholders == 0)) begin
-    while (!readies_exact()) begin
+    while (!chk_readies_exact()) begin
       check_readies_honest("stalled");
       @(negedge i_CLK);
       guard++;

@@ -10,6 +10,8 @@ module systolic_array_tb;
   // o_read_ready alone drops for the cycle after a read.
   `define TB_READ_RECOVERY 1
 
+  // One cycle to settle after a command.
+  `define TB_MAX_SETTLE 1
   `include "hwpq_tb_common.svh"
 
   systolic_array #(

@@ -8,6 +8,8 @@ module register_tree_tb;
 
   `define TB_CHECK_INTERNAL if (u_dut.head_valid) check_heap();
 
+  // Two levels a cycle: an enqueue climbs the whole depth.
+  `define TB_MAX_SETTLE (($clog2(QUEUE_SIZE) + 1) / 2)
   `include "hwpq_tb_common.svh"
 
   register_tree #(

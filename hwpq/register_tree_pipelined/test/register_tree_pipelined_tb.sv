@@ -8,6 +8,8 @@ module register_tree_pipelined_tb;
 
   `define TB_CHECK_INTERNAL if (u_dut.head_valid) check_heap();
 
+  // One level a cycle on alternating parity, across the depth.
+  `define TB_MAX_SETTLE ($clog2(QUEUE_SIZE) - ($clog2(QUEUE_SIZE) % 2 == 0))
   `include "hwpq_tb_common.svh"
 
   register_tree_pipelined #(

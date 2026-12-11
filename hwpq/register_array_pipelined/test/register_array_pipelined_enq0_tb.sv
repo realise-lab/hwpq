@@ -6,6 +6,8 @@ module register_array_pipelined_enq0_tb;
   localparam int DATA_WIDTH = 16;
   localparam bit ENQ_ENA    = 0;
 
+  // One cycle to settle after a command.
+  `define TB_MAX_SETTLE 1
   `include "hwpq_tb_common.svh"
 
   register_array_pipelined #(

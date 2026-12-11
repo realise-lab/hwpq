@@ -8,6 +8,10 @@
     localparam int QUEUE_SIZE;   // queue depth
     localparam int DATA_WIDTH;   // element width
     localparam bit ENQ_ENA;      // 1 => enqueue-capable run, 0 => replace-only run
+    `define TB_MAX_SETTLE <expr>
+      Edges after a reset or an accepted command by which both readies must say exactly what
+      the queue holds, as a formula over the shim's parameters. The run reports the longest
+      quiet run it saw with the readies still off, so a loose bound shows.
 
   WHAT THE SHIM MUST PROVIDE (after the include):
     - the DUT instantiation, wired to the signals declared below
@@ -26,7 +30,7 @@
       an accepted read or replace. Reads wait it out; test_read_recovery writes in it.
 
     `define TB_CHECK_INTERNAL <task_call>;
-      Defaults to nothing. A statement invoked at every settled point, for a shim
+      Defaults to nothing. A statement run at the first idle edge after each command, for a shim
       that can reach inside its DUT: the tree shims check the heap invariant by
       hierarchical reference. The task itself is defined in the shim, after the
       include; a forward reference to it from this body is fine, but any VARIABLE
@@ -58,6 +62,12 @@
 `ifndef TB_TRACKS_FULL
   `define TB_TRACKS_FULL 1
 `endif
+localparam bit TRACKS_FULL = `TB_TRACKS_FULL;
+
+`ifndef TB_MAX_SETTLE
+  `define TB_MAX_SETTLE TB_MAX_SETTLE_must_be_defined_by_the_shim
+`endif
+localparam int MAX_SETTLE = `TB_MAX_SETTLE;
 
 // Elements the DUT will actually hold. QUEUE_SIZE everywhere except
 // systolic_array, whose `full` is (size >= QUEUE_SIZE - 2): the two reserved
@@ -106,6 +116,21 @@ function automatic string op_name(input op_t op);
   endcase
 endfunction
 
+// The command on the pins.
+function automatic op_t pins_op();
+  return i_wrt ? (i_read ? OP_REP : OP_ENQ) : (i_read ? OP_DEQ : OP_NONE);
+endfunction
+
+// Whether the readies allow the DUT to take op at the next edge. Every acceptance needs this.
+function automatic bit pins_could_take(input op_t op);
+  case (op)
+    OP_ENQ:  return o_write_ready;
+    OP_DEQ:  return o_read_ready;
+    OP_REP:  return o_write_ready || o_read_ready;
+    default: return 0;
+  endcase
+endfunction
+
 always #5 i_CLK <= ~i_CLK;
 
 // The one way a run ends: the verdict line, then $finish on a pass or $fatal on a failure.
@@ -122,8 +147,8 @@ task automatic end_run();
 endtask
 
 `include "tb_model.svh"
-`include "tb_monitor.svh"
 `include "tb_checks.svh"
+`include "tb_monitor.svh"
 `include "tb_driver.svh"
 `include "tb_tests.svh"
 
@@ -157,5 +182,6 @@ initial begin
 
   if (`TB_READ_RECOVERY && ENQ_ENA) test_read_recovery();
 
+  chk_report_settle();
   end_run();
 end

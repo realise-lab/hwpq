@@ -12,6 +12,9 @@ module bram_tree_pipelined_tb;
 
   `define TB_CHECK_INTERNAL check_tree_invariants(); check_deep_heap();
 
+  // The longer of the reset fill and a walk, four cycles a level.
+  `define TB_MAX_SETTLE ((QUEUE_SIZE + 2 > 4 * $clog2(QUEUE_SIZE + 1) + 1) ? QUEUE_SIZE + 2 \
+                                                                : 4 * $clog2(QUEUE_SIZE + 1) + 1)
   `include "hwpq_tb_common.svh"
 
   bram_tree_pipelined #(

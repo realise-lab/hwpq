@@ -8,6 +8,8 @@ module register_tree_enq0_tb;
 
   `define TB_CHECK_INTERNAL if (u_dut.head_valid) check_heap();
 
+  // Two levels a cycle: a replace sinks below the root.
+  `define TB_MAX_SETTLE ($clog2(QUEUE_SIZE) / 2)
   `include "hwpq_tb_common.svh"
 
   register_tree #(

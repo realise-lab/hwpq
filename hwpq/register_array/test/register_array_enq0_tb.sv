@@ -6,6 +6,8 @@ module register_array_enq0_tb;
   localparam int DATA_WIDTH = 16;
   localparam bit ENQ_ENA    = 0;
 
+  // No busy state: the readies match the model every cycle.
+  `define TB_MAX_SETTLE 0
   `include "hwpq_tb_common.svh"
 
   register_array #(

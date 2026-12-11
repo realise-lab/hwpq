@@ -1,12 +1,57 @@
-// Checks for the shared testbench: the readies and the head against the model, inertness,
-// and whole-sequence drains.
+// Checks: assertions only, called by the monitor, against the model before the edge's command.
 
-// The readies say exactly what the model holds. This, not settled, is the quiescent point:
-// each ready may stall alone, so neither one being high says the other is accurate.
-function automatic bit readies_exact();
-  return (o_read_ready == (mdl_size() != 0)) &&
-         (!`TB_TRACKS_FULL || o_write_ready == (mdl_size() != `TB_CAPACITY));
+// What the readies should say about the model. A high ready must not claim more (honest); at
+// rest it must say exactly this.
+function automatic bit chk_read_expected();
+  return !mdl_empty() && mdl_placeholders == 0;
 endfunction
+
+function automatic bit chk_write_expected();
+  return !TRACKS_FULL || !mdl_full();
+endfunction
+
+function automatic bit chk_readies_exact();
+  return o_read_ready == chk_read_expected() && o_write_ready == chk_write_expected();
+endfunction
+
+int chk_longest_off   = -1;  // the longest quiet run seen with the readies off the model
+bit chk_internal_done = 0;   // the white-box check has run since the last accepted command
+
+// Every edge out of reset. quiet: edges since the last accepted command or reset.
+task automatic chk_edge(input int quiet, input bit idle);
+  `CHECK(!o_read_ready || chk_read_expected(),
+         ("o_read_ready high with %0d held, %0d placeholder(s)", mdl_size(), mdl_placeholders));
+  `CHECK(!o_write_ready || chk_write_expected(),
+         ("o_write_ready high with %0d of %0d held", mdl_size(), CAPACITY));
+  if (o_read_ready && chk_read_expected())
+    `CHECK(o_data == mdl_head(), ("head %0d, expected %0d", o_data, mdl_head()));
+
+  if (!idle && quiet > chk_longest_off) chk_longest_off = quiet;
+  `CHECK(idle || quiet < MAX_SETTLE,
+         ("readies off after %0d quiet edges (bound %0d): w=%0b r=%0b, %0d held, %0d placeholders",
+          quiet, MAX_SETTLE, o_write_ready, o_read_ready, mdl_size(), mdl_placeholders));
+
+  // Once per quiet run, where the contract has the DUT idle.
+  if (quiet == MAX_SETTLE && mdl_empty() && mdl_placeholders == 0)
+    `CHECK(o_data == '0, ("empty at rest, o_data %0d", o_data));
+
+  // The shim's white-box check, at the first idle edge after each accepted command or reset.
+  if (quiet == 0) chk_internal_done = 0;
+  if (idle && !chk_internal_done) begin
+    chk_internal_done = 1;
+    `TB_CHECK_INTERNAL
+  end
+endtask
+
+task automatic chk_report_settle();
+  if (chk_longest_off < 0)
+    $display("Settle: bound %0d quiet edges; readies never off", MAX_SETTLE);
+  else
+    $display("Settle: bound %0d quiet edges; readies off for at most %0d",
+             MAX_SETTLE, chk_longest_off);
+endtask
+
+// Checks a test calls at a moment it chooses.
 
 // A stalled ready is allowed; a high one that the model contradicts is not.
 task automatic check_readies_honest(input string where);
@@ -16,14 +61,9 @@ task automatic check_readies_honest(input string where);
          ("Readies (%s): o_write_ready high on a full model", where));
 endtask
 
-// At an idle point: the readies match the model exactly, an empty queue reads 0, and the DUT's
-// internal check holds.
+// At an idle point: the readies match the model exactly, and an empty queue reads 0.
 task automatic check_readies(input string where);
   begin
-    // Unconditional: the heap invariant holds through the fill phase too, and
-    // formal proves exactly this for the tree family: a_timer_is_sound in
-    // formal/spec/hwpq_tree_aux.sv establishes head_valid |-> heap_holds.
-    `TB_CHECK_INTERNAL
     if ((mdl_placeholders == 0)) begin
       `CHECK(o_read_ready == (mdl_size() != 0),
              ("Readies (%s): o_read_ready=%0b but the model holds %0d element(s)",

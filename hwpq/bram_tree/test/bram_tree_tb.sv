@@ -9,6 +9,9 @@ module bram_tree_tb;
 
   `define TB_CHECK_INTERNAL check_root_capacity(); check_pair_heap();
 
+  // The longer of the reset fill, a pair a cycle, and a walk, a level a cycle.
+  `define TB_MAX_SETTLE (((QUEUE_SIZE - 1) / 2 > $clog2(QUEUE_SIZE + 1)) ? (QUEUE_SIZE - 1) / 2 \
+                                                           : $clog2(QUEUE_SIZE + 1))
   `include "hwpq_tb_common.svh"
 
   bram_tree #(
