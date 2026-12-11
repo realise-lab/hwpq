@@ -6,7 +6,7 @@ Findings keep their original `F-n` numbers. They label rows in the regression ma
 
 ## 1. Summary
 
-Seven of the library's eight architectures are proven against a shared, interface-only specification that binds to each of them unchanged. The eighth, `hybrid_tree`, does not compile under the open-source toolchain and is out of scope. The seven are covered by thirteen proof configurations, which differ by `ENQ_ENA` build and, for `systolic_array`, by white-box addendum. All thirteen pass. The proofs need a licensed tool and are run on demand through `formal/run.sh --all`; CI runs the simulation suite only.
+Eight of the library's nine architectures are proven against a shared, interface-only specification that binds to each of them unchanged. The ninth, `hybrid_tree`, does not compile under the open-source toolchain and is out of scope. The eight are covered by fifteen proof configurations, which differ by `ENQ_ENA` build, by white-box addendum for `systolic_array`, and by proof half for `hybrid_systolic_bram_heap`. All fifteen pass. The proofs need a licensed tool and are run on demand through `formal/run.sh --all`; CI runs the simulation suite only.
 
 The design as it stood when verification began does not. Run against the current harness, the pre-verification RTL at `af089e5` gives:
 
@@ -16,7 +16,7 @@ The design as it stood when verification began does not. Run against the current
 | the same four as replace-only (`ENQ_ENA=0`) builds | the documented fill-before-read contract, not a defect (F-1) |
 | `systolic_array`, 3 configurations | five black-box assertions fail; a sixth defect prevents elaboration entirely |
 | `bram_tree_pipelined` | six of eight black-box assertions fail |
-| `bram_tree` | nine assertions report "proven" while fifteen of twenty covers are unreachable |
+| the flat BRAM tree (§2.4) | nine assertions report "proven" while fifteen of twenty covers are unreachable |
 
 Seventeen `fix()` commits were made to the RTL, addressing fifteen distinct findings. Two of those findings were subsequently retracted after measurement, and one further is a retraction candidate; section 4 gives the disposition of each. Eight commits changed the simulation suite, each traceable to a defect the proofs found and simulation could not; these are in section 3.
 
@@ -30,7 +30,7 @@ Ordered by the number of findings, ascending.
 
 ### 2.1 The register family
 
-`register_array`, `register_array_pipelined`, `register_tree` and `register_tree_pipelined`, in both `ENQ_ENA` builds, at `QUEUE_SIZE=4` and `QUEUE_SIZE=7` respectively with `DATA_WIDTH=3`. These four are the soundest modules in the library. They are clean at baseline in their enqueue-capable builds and carry one finding between them, which is a contract question rather than a defect and was contained rather than repaired.
+`register_array`, `register_array_pipelined`, `register_tree` and `register_tree_pipelined`, in both `ENQ_ENA` builds, at `QUEUE_SIZE=4` and `QUEUE_SIZE=7` respectively with `DATA_WIDTH=3`. These four are the soundest modules in the library. They are clean at baseline in their enqueue-capable builds and carry two findings between them. F-1 is a contract question rather than a defect and was contained rather than repaired. F-37 matches the tree settle timers to the sift.
 
 #### F-1: a replace-only queue advertises data it cannot deliver
 
@@ -74,11 +74,27 @@ Containment is the terminal disposition. Reopening F-1 requires a caller that vi
 
 Extending the gate to `bram_tree_pipelined` produced a standing rule. Gating the port alone would have left `cmd_dequeue` accepting a dequeue that `o_read_ready` no longer advertises, which is F-22 pointing the other way. When a ready is gated, the command it guards is gated in the same commit, or the reason not to is stated.
 
+#### F-37: the tree settle timers
+
+`8ce51aa`, `56869c5`, `24c91e2`.
+
+`register_tree` sifts two levels per cycle, and each sift pass compares only the nodes on its own level, as the architecture is published. A pass over every node chains the whole sink into one cycle's logic. A sink or a climb therefore takes up to `TREE_DEPTH/2` cycles, and `CLIMB_CYCLES` and `SINK_CYCLES` cover it. `register_tree_pipelined` sifts one level per cycle and settles in `TREE_DEPTH - 1` cycles, or `TREE_DEPTH` when a climb's leaf parent sits on an odd level.
+
+The read side reopens before the write side. After a dequeue or replace the root outranks every node within one cycle, or two in the pipelined build, while the sink goes on below it. `o_read_ready` follows that shorter head countdown and `o_write_ready` waits for the full settle. An enqueue's climb can reach the root, so it holds the read side for the whole climb. `hwpq_tree_aux.sv` proves both halves on both modules: the settle countdown implies the full heap invariant, and the head countdown implies the root outranks every node.
+
 ### 2.2 `systolic_array`
 
-Proven at `QUEUE_SIZE=8, DATA_WIDTH=3` across three configurations: the black-box specification, and two white-box addenda written to isolate specific questions. Three findings, of which one prevented the module from being verified at all and one is the most serious defect in the effort.
+`systolic_array` is a second implementation of the architecture. It proves all three configurations below with no expected counterexample, gated and ungated. The findings in this section concern the first implementation, and none applies to the current one.
+
+Proven at `QUEUE_SIZE=8, DATA_WIDTH=3` across three configurations: the black-box specification, and two white-box addenda written to isolate specific questions. Four findings, of which one prevented the module from being verified at all and one is the most serious defect in the effort.
 
 Its usable capacity is `QUEUE_SIZE-2`, a shift-chain margin measured under F-9 rather than assumed. This is a live design fact, and both the testbench shim (`TB_CAPACITY`) and the bind (`CAPACITY`) carry it.
+
+#### F-34: the module acts on commands issued while it is busy
+
+`7b9f413` records it. Not fixed in this module.
+
+The dequeue arm gates on `!empty` and the write arm on `!full`, not on the readies. A dequeue or a write issued during the two-cycle shift is acted on mid-shift, and occupancy and ordering break together. No configuration assumes the caller is quiet while the DUT is busy, so the black-box configuration records nine expected counterexamples: `a_progress`, `a_occ_bounded`, both ready honesty and liveness asserts, `a_no_loss`, `a_head_is_max` and `a_head_present`. Every other configuration is inert while busy.
 
 #### F-6: the module did not elaborate under the tool, due to out-of-range array reads
 
@@ -238,7 +254,7 @@ The module passed its testbench throughout.
 
 #### F-21: the dual-port RAM model was multiply driven, so memory contents were tool-selected
 
-`a7fb6c3`, and `b6d05fa` for the copy under `bram_tree`.
+`a7fb6c3`, and `b6d05fa` for the copy in the flat BRAM tree.
 
 `rams_tdp_rf_rf.sv` is the vendor true-dual-port template, and it assigned the memory array from two `always` blocks, one per port:
 
@@ -278,7 +294,7 @@ Every memory-dependent property on the module had been proved against that model
 
 The heap violation had been recorded as the most serious thing known about the module and had been scheduled for rework of the sift walk's compare and write-back logic. It does not exist, and neither does the occupancy overflow.
 
-The fix drives the array from a single process. It is a precondition for verifying either BRAM module, and `tools/mutations/SWEEP.tsv` reverts it on both to confirm the harness still refuses a multiply-driven design rather than proving properties about it.
+The fix drives the array from a single process in simulation and formal. Under `SYNTHESIS` each port writes from its own process, which block RAM inference requires: from a single process the memory synthesizes into flip-flops (F-35). The two models agree unless both ports write one address in the same cycle, which no caller does. The single-process model is a precondition for verifying either BRAM module, and `tools/mutations/SWEEP.tsv` reverts it on both to confirm the harness still refuses a multiply-driven design rather than proving properties about it.
 
 #### F-22: the module advertised a dequeue its own decode would discard
 
@@ -350,9 +366,9 @@ This fix is a retraction candidate. The sweep reverts it and nothing in the suit
 
 `o_read_ready` did not test the head for the max-priority placeholder, so a queue that had booted physically full and logically empty advertised a read that would return a reserved value. The gate implements the containment decided for F-1 across the library. It remains under `if (!ENQ_ENA)` deliberately: an unconditional comparator would add area to five enqueue-capable builds where it can never fire, and would move the published synthesis numbers this library exists to compare.
 
-### 2.4 `bram_tree`
+### 2.4 The flat BRAM tree
 
-The enqueue-capable BRAM tree, and the module with the most findings. It maintains two independent occupancy mechanisms: a `queue_size` register, which drives the ready ports, and per-node `capacity` fields, which steer where the descent places elements. That redundancy is the reason its final defect was invisible at the interface.
+These findings concern the flat BRAM tree, which stored one node per word; the library's BRAM tree, `bram_tree`, replaces it, and none of them applies to that design. The flat tree was the enqueue-capable BRAM tree, and the module with the most findings. It maintains two independent occupancy mechanisms: a `queue_size` register, which drives the ready ports, and per-node `capacity` fields, which steer where the descent places elements. That redundancy is the reason its final defect was invisible at the interface.
 
 The findings are given in the order they were fixed, because each one exposed the next.
 
@@ -378,7 +394,7 @@ Removing the term is behaviour-neutral by inspection, since the acceptance path 
 
 `b4872a5`.
 
-The F-25 defect on this module, where it is more serious, because `bram_tree`'s `capacity` fields carry the free-space accounting the descent depends on. Every arm of `ENQUEUE_COMPARE_CHILD` requires a child capacity greater than zero and there is no terminal `else`, so a stale zero capacity leaves the walk in a self-loop, which is what the progress property had been reporting.
+The F-25 defect on this module, where it is more serious, because this module's `capacity` fields carry the free-space accounting the descent depends on. Every arm of `ENQUEUE_COMPARE_CHILD` requires a child capacity greater than zero and there is no terminal `else`, so a stale zero capacity leaves the walk in a self-loop, which is what the progress property had been reporting.
 
 The fix is a sweep, with one complication the pipelined module does not have: the fill value is not constant, since node *i* roots a subtree of `((NODES_NEEDED+1) >> level(i)) - 1` and `level(i)` is `floor(log2(i+1))`. Rather than compute a logarithm per node, the sweep carries the level and steps it at the subtree boundaries:
 
@@ -448,9 +464,9 @@ What is not claimed is that the defect was harmless. The proof establishes no in
 
 ## 3. Changes to the simulation suite
 
-The proofs found defects the simulation suite could not, and in most cases could not have. `bram_tree` is the clearest case: six defects were fixed under proof, and five of them produced byte-identical simulation output at both `QUEUE_SIZE` 7 and 15. Not "the tests still passed", but output a diff cannot distinguish. The sixth changed one line, the total runtime, by five clock periods.
+The proofs found defects the simulation suite could not, and in most cases could not have. The flat BRAM tree is the clearest case: six defects were fixed under proof, and five of them produced byte-identical simulation output at both `QUEUE_SIZE` 7 and 15. Not "the tests still passed", but output a diff cannot distinguish. The sixth changed one line, the total runtime, by five clock periods.
 
-The reason is a single property of the suite as it stood. Every command was gated on the DUT's own ready signals, the reference model derived its occupancy from those same signals, reset happened once before any stimulus, and the only value ever checked was the head. Each is a reasonable choice individually. Together they define a region the suite could not enter, and five `bram_tree` defects were inside it.
+The reason is a single property of the suite as it stood. Every command was gated on the DUT's own ready signals, the reference model derived its occupancy from those same signals, reset happened once before any stimulus, and the only value ever checked was the head. Each is a reasonable choice individually. Together they define a region the suite could not enter, and five of the flat tree's defects were inside it.
 
 Eight commits address this. Each is traceable to a specific defect, and five of the eight were verified to go red against that defect by reverting its fix and observing the check name it. All thirteen simulation configurations pass after each commit, and every check reaches `$fatal` through `error_count`, so `run_sim.sh` reports it.
 
@@ -474,6 +490,8 @@ Issuing commands the DUT refuses (`7d5a9d3`) asserts that nothing happens. That 
 Two checks are honest about their limits, and the commit messages say so rather than implying a catch they did not make. The heap-invariant check (`cfec1ae`) could not be shown to catch anything the port checks miss on `register_tree`; two injections were tried and both were absorbed. Its demonstrated case is F-32, whose interior lives in BRAM, and that follow-up is `41749ed`. The class therefore has a demonstrated catch while `register_tree`'s instance of it does not. The narrow alphabet (`a24f82f`) has no uniquely catchable injection, because payloads carry no tag, so equal values are interchangeable and swapping on equality is unobservable. It earns its place by running the comparators at roughly 97% tie density against the previous 13%, which is the density the proofs run at, rather than by a catch.
 
 No new RTL defect was found by any of these eight. That is the expected outcome rather than a disappointment: every defect in this class had already been found and fixed under proof. The changes close the gap going forward, on a suite that runs on every push while the proof tool does not.
+
+The suite holds every DUT to the same ready contract as the specification. Either ready may stall alone, so a check runs once both readies agree with the reference model rather than at `settled`: a high ready the model contradicts fails, a stalled one does not. Three stimulus phases reach states the others cannot: payloads that span the full data width, an enqueue in the cycle after a read, and deep fills separated by many resets with only shallow fills between them.
 
 ## 4. Retracted findings
 
@@ -562,17 +580,17 @@ Nothing below blocks the results in sections 2 and 3. Each is a stated limit or 
 Assumptions currently in force, each of which is a region the proofs do not cover:
 
 - CH-1, reserved values. `i_data` in `{'0, '1}` is assumed away as a scoping decision. Behaviour when those values are driven is characterised in appendix A and is outside the library's supported input range.
-- CH-2, no command while busy. Any defect requiring a command to arrive mid-operation is unreachable while this holds. Each module has a second, ungated run, which is how the assumption is checked rather than trusted.
 - CH-3, parametric generality. The proofs hold at the geometries listed in section 6 and at no others.
 - CH-4, fill before read. The replace-only builds are constrained to fill the queue before reading from it. This is the disposition of F-1 rather than a temporary scope, and all four replace-only register modules have their ungated run.
+- CH-7, hybrid power-up values. The tool leaves register initial values free, so the hybrid proof pins the power-up state of the tree reset sequencer, which the bitstream loads on the FPGA. Later resets stay unconstrained.
 
-CH-5 is closed, by F-7. CH-6 is retired on both BRAM modules, and is the only hole this effort closed by fixing the design rather than by scoping a property: the reset fill sequencers added under F-25 and F-29 establish the memory contents from arbitrary power-up state, so the assumption that had pinned them stopped being load-bearing and was deleted. Both BRAM modules now prove with their memories entirely free, which is stronger than the assumption ever permitted.
+CH-2 is closed: no configuration assumes the caller is quiet while the DUT is busy. A refused command must have no effect, and each ready must be exact once the caller has been quiet for `MAX_SETTLE` cycles; a continuous stream may hold a ready low. CH-5 is closed, by F-7. CH-6 is retired on both BRAM modules, and is the only hole this effort closed by fixing the design rather than by scoping a property: the reset fill sequencers added under F-25 and F-29 establish the memory contents from arbitrary power-up state, so the assumption that had pinned them stopped being load-bearing and was deleted. Both BRAM modules now prove with their memories entirely free, which is stronger than the assumption ever permitted.
+
+F-33 is fixed: the synthesis sweep reads `hwpq/<arch>/src`, and every published synthesis result is from the current RTL.
 
 Remaining gaps:
 
-- F-33. The synthesis sweep script reads a path that has not existed since `3c72b09`, finds no RTL, and continues without reporting it. Every published area number therefore predates seventeen RTL fixes. Not repaired; deliberately out of scope for this work.
 - F-18. Both BRAM modules are proven at `DATA_WIDTH=2`. `bram_tree_pipelined` at width 3 did not converge in 3600 seconds once the RAM model was sound. This is a standing limit on what those proofs claim.
-- `bram_tree` at `QUEUE_SIZE=15` does not converge, which leaves the deeper-tree consequence of F-32 unresolved.
 - F-13. Expected-counterexample matching in `--ungated` runs is by property name, so a changed defect reads as an unchanged one. Closed as discipline rather than repaired in the tooling.
 - F-21 has a third copy of the multiply-driven RAM model in `hybrid_tree`, which is out of scope and will need it before it can be verified.
 
@@ -588,7 +606,7 @@ The two manifests carry aligned column positions deliberately, so that one drive
 
 Limits on what any of this claims:
 
-- The proofs are exhaustive at one geometry each and say nothing about others. Those geometries are `QUEUE_SIZE=4, DATA_WIDTH=3` for the `register_array` family; `QUEUE_SIZE=7, DATA_WIDTH=3` for the `register_tree` family; `QUEUE_SIZE=8, DATA_WIDTH=3` for `systolic_array`; and `QUEUE_SIZE=7, DATA_WIDTH=2` for both BRAM modules.
+- The proofs are exhaustive at one geometry each and say nothing about others. Those geometries are `QUEUE_SIZE=4, DATA_WIDTH=3` for the `register_array` family; `QUEUE_SIZE=7, DATA_WIDTH=3` for the `register_tree` family; `QUEUE_SIZE=8, DATA_WIDTH=3` for `systolic_array`; `QUEUE_SIZE=7, DATA_WIDTH=2` for both BRAM modules; and three trees of seven nodes with six-entry buffers at `DATA_WIDTH=3` for `hybrid_systolic_bram_heap`.
 - Formal analysis here is two-state. It cannot model X propagation, which is why the F-23 question had to be settled by simulation and synthesis instead.
 - The claims are relative to the shared specification and its addenda. F-32 is the measured demonstration that this matters: a module can satisfy the entire portable interface specification while its internal accounting is wrong.
 - The baseline measures the design as it stood when verification began, once a common interface existed, and not the design as originally written. The uniform six-port interface arrived at `e7c20ad` and is part of this work.
