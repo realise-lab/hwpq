@@ -30,3 +30,5 @@ always @(posedge i_CLK or negedge i_RSTn) begin
     mon_quiet = acc == OP_NONE ? mon_quiet + 1 : 0;
   end
 end
+
+always @(o_write_ready or o_read_ready) chk_readies_registered();

@@ -43,6 +43,18 @@ task automatic chk_edge(input int quiet, input bit idle);
   end
 endtask
 
+// The readies are functions of registers: they change only just after a posedge or in reset.
+logic chk_wr_seen, chk_rd_seen;
+
+task automatic chk_readies_registered();
+  if (i_CLK === 1'b0 && i_RSTn === 1'b1)
+    `CHECK(o_write_ready === chk_wr_seen && o_read_ready === chk_rd_seen,
+           ("readies changed with the clock low: {w=%0b,r=%0b} -> {w=%0b,r=%0b}",
+            chk_wr_seen, chk_rd_seen, o_write_ready, o_read_ready));
+  chk_wr_seen = o_write_ready;
+  chk_rd_seen = o_read_ready;
+endtask
+
 task automatic chk_report_settle();
   if (chk_longest_off < 0)
     $display("Settle: bound %0d quiet edges; readies never off", MAX_SETTLE);
@@ -129,39 +141,6 @@ task automatic drain_compare_refill(input string what);
     drain_and_compare(what);
     apply_reset();
     refill_after_reset();
-  end
-endtask
-
-// The readies must be a function of registered state, not of the command lines.
-// Drive each command encoding BETWEEN clock edges, so nothing is captured, and
-// check neither ready moves. This is a library-wide invariant, worth enforcing
-// on every architecture so it does not drift back.
-task automatic check_readies_independent(input string where);
-  logic wr0, rd0;
-  begin
-    poll_settled();
-    clear_cmd();
-    @(negedge i_CLK);
-    wr0 = o_write_ready;
-    rd0 = o_read_ready;
-
-    i_wrt = 1; i_read = 0; i_data = rand_value(); #1;
-    `CHECK(o_write_ready == wr0 && o_read_ready == rd0,
-           ("Ready independence (%s): an enqueue moved the readies {w=%0b,r=%0b} -> {w=%0b,r=%0b}",
-            where, wr0, rd0, o_write_ready, o_read_ready));
-
-    i_wrt = 0; i_read = 1; #1;
-    `CHECK(o_write_ready == wr0 && o_read_ready == rd0,
-           ("Ready independence (%s): a dequeue moved the readies {w=%0b,r=%0b} -> {w=%0b,r=%0b}",
-            where, wr0, rd0, o_write_ready, o_read_ready));
-
-    i_wrt = 1; i_read = 1; #1;
-    `CHECK(o_write_ready == wr0 && o_read_ready == rd0,
-           ("Ready independence (%s): a replace moved the readies {w=%0b,r=%0b} -> {w=%0b,r=%0b}",
-            where, wr0, rd0, o_write_ready, o_read_ready));
-
-    clear_cmd();
-    @(negedge i_CLK);  // cross the posedge with the command lines clear
   end
 endtask
 

@@ -258,7 +258,6 @@ task automatic test_ready_valid_master();
 
     apply_reset();
     refill_after_reset();
-    check_readies_independent("full");
 
     for (int i = 0; i < stress_test_iters; i++) begin
       // The model decides which command is legal, as everywhere else.
@@ -281,8 +280,6 @@ task automatic test_ready_valid_master();
 
       poll_settled();
       check_readies("after master op");
-
-      if (i % 20 == 0) check_readies_independent("mid-master");
     end
 
     drain_and_compare("after master traffic");
