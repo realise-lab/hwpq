@@ -12,7 +12,7 @@ In the standard register tree, each cycle sifts two levels. After a dequeue or r
 
 ![register_tree_step](../../imgs/register_tree_step.png)
 
-A detailed view of the compare-and-swap operation occurring between cycle 2 and cycle 3.
+A detailed view of the compare-and-swap operation occurring between cycle 3 and cycle 4.
 
 ![register_tree_pieplined](../../imgs/register_tree_pipelined.png)
 
