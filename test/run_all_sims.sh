@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
 # Run every testbench in the suite
-# Usage: test/run_all_sims.sh [--grid] [--list-only]
+# Usage: test/run_all_sims.sh [--grid] [--list-only] [--jobs N]
 #   --grid       also run each testbench at its smallest legal size, a large size and other widths
 #   --list-only  write each testbench's file list and print the paths; run nothing
+#   --jobs N     run N testbenches at a time; each one's output is printed whole, in order
 #
 set -u
 
@@ -11,13 +12,20 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 LIST_ONLY=()
 GRID=0
-for arg in "$@"; do
-  case "$arg" in
+JOBS=1
+while [ $# -gt 0 ]; do
+  case "$1" in
     --list-only) LIST_ONLY=(--list-only) ;;
     --grid)      GRID=1 ;;
-    *)           echo "unknown option: $arg"; exit 1 ;;
+    --jobs)      JOBS="${2:-}"; shift ;;
+    --jobs=*)    JOBS="${1#--jobs=}" ;;
+    *)           echo "unknown option: $1"; exit 1 ;;
   esac
+  shift
 done
+case "${JOBS}" in
+  ''|*[!0-9]*|0) echo "--jobs needs a positive integer"; exit 1 ;;
+esac
 
 # module_dir | testbench_file | top_module [| defines]
 #
@@ -75,25 +83,52 @@ GRID_TESTS=(
 declare -a RESULTS=()
 overall_status=0
 
-for entry in "${TESTS[@]}"; do
-  IFS='|' read -r module tb top flags <<< "$entry"
-  if [ ${#LIST_ONLY[@]} -gt 0 ]; then
+if [ ${#LIST_ONLY[@]} -gt 0 ]; then
+  for entry in "${TESTS[@]}"; do
+    IFS='|' read -r module tb top flags <<< "$entry"
     "${SCRIPT_DIR}/run_sim.sh" --list-only "${module}" "${tb}" "${top}" "${flags}" || overall_status=1
-    continue
-  fi
+  done
+  exit "${overall_status}"
+fi
+
+run_entry() {
+  local module tb top flags
+  IFS='|' read -r module tb top flags <<< "$1"
   echo "#############################################################"
   echo "# ${module}  (${tb})"
   echo "#############################################################"
-  if "${SCRIPT_DIR}/run_sim.sh" "${module}" "${tb}" "${top}" "${flags}"; then
+  "${SCRIPT_DIR}/run_sim.sh" "${module}" "${tb}" "${top}" "${flags}"
+}
+
+# One exit status per entry; with --jobs above 1, one log per entry, printed once all are done.
+LOGS="$(dirname "${SCRIPT_DIR}")/build/run_all_sims"
+mkdir -p "${LOGS}"
+rm -f "${LOGS}"/*.log "${LOGS}"/*.rc
+for i in "${!TESTS[@]}"; do
+  if [ "${JOBS}" -eq 1 ]; then
+    run_entry "${TESTS[$i]}"
+    echo $? > "${LOGS}/${i}.rc"
+    echo
+  else
+    while [ "$(jobs -rp | wc -l)" -ge "${JOBS}" ]; do wait -n; done
+    ( run_entry "${TESTS[$i]}" > "${LOGS}/${i}.log" 2>&1; echo $? > "${LOGS}/${i}.rc" ) &
+  fi
+done
+wait
+
+for i in "${!TESTS[@]}"; do
+  IFS='|' read -r module tb top flags <<< "${TESTS[$i]}"
+  if [ "${JOBS}" -gt 1 ]; then
+    cat "${LOGS}/${i}.log"
+    echo
+  fi
+  if [ "$(cat "${LOGS}/${i}.rc" 2>/dev/null)" = 0 ]; then
     RESULTS+=("PASS  ${module}  ${tb}${flags:+  ${flags}}")
   else
     RESULTS+=("FAIL  ${module}  ${tb}${flags:+  ${flags}}")
     overall_status=1
   fi
-  echo
 done
-
-[ ${#LIST_ONLY[@]} -gt 0 ] && exit "${overall_status}"
 
 echo "============================================================"
 echo "Summary"

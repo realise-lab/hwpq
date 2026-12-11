@@ -10,6 +10,7 @@ One testbench body, shared by every architecture through a thin per-module shim 
 test/run_all_sims.sh                 # every testbench at its default size
 test/run_all_sims.sh --grid          # also each one at its smallest legal size, a large size and other widths
 test/run_all_sims.sh --list-only     # write each testbench's file list and print the paths
+test/run_all_sims.sh --jobs 4        # four testbenches at a time, each one's output printed whole
 test/run_sim.sh <module_dir> <tb_file> <top_module> ["-DNAME=VALUE ..."] [+seed=<n>] [+ops=<n>]
 ```
 
