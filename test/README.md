@@ -8,15 +8,17 @@ One testbench body, shared by every architecture through a thin per-module shim 
 
 ```bash
 test/run_all_sims.sh                 # every testbench at its default size
+test/run_all_sims.sh --grid          # also each one at its smallest legal size, a large size and other widths
 test/run_all_sims.sh --list-only     # write each testbench's file list and print the paths
 test/run_sim.sh <module_dir> <tb_file> <top_module> ["-DNAME=VALUE ..."] [+seed=<n>] [+ops=<n>]
 ```
 
-`run_sim.sh` writes `build/<top>/files.f`, a standard file list any SystemVerilog simulator
-reads with `-f`, and compiles it with Icarus Verilog. A run passes only if it exits 0; its log
-also ends in `RESULT: PASS` or `RESULT: FAIL`. Every random draw comes from the testbench's own
-generator, so `+seed=<n>` replays the same run on any simulator. `+ops=<n>` sets the commands
-per traffic stream.
+`run_sim.sh` writes `build/<top>/files.f` (in a subfolder named for the defines, if any), a
+standard file list any SystemVerilog simulator reads with `-f`, and compiles it with Icarus
+Verilog. A run passes only if it exits 0; its log also ends in `RESULT: PASS` or `RESULT: FAIL`.
+Every random draw comes from the testbench's own generator, so `+seed=<n>` replays the same run
+on any simulator. `+ops=<n>` sets the commands per traffic stream. A shim's size comes from
+`TB_QUEUE_SIZE` and `TB_DATA_WIDTH`.
 
 ## Structure
 
@@ -59,8 +61,8 @@ fails if a coverage bin stays at zero, unless the shim declares it unreachable i
 ## Extending
 
 - **An architecture.** Copy a similar shim: parameters, the DUT, `TB_MAX_SETTLE` as a formula
-  over the parameters, and the overrides it needs. Add it to `run_all_sims.sh`. The coverage
-  and settle reports show what to declare.
+  over the parameters, and the overrides it needs. Add it to `run_all_sims.sh`, with grid
+  entries. The coverage and settle reports show what to declare.
 - **A scenario.** A `test_` task in `tb_tests.svh` from `op_` and `drv_` calls, called from the
   `initial` block in `hwpq_tb_common.svh`. Tests never check: the monitor does.
 - **A check.** True at every edge or every rest: `tb_checks.svh`, called from the monitor. About

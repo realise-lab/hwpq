@@ -3,8 +3,15 @@
 // Enqueue-capable only, so ENQ_ENA=1 selects the enqueue-enabled program.
 
 module bram_tree_tb;
-  localparam int QUEUE_SIZE = 7;   // must be 2^k - 1, k >= 2
-  localparam int DATA_WIDTH = 16;
+  // Default size; a run may set TB_QUEUE_SIZE and TB_DATA_WIDTH. QUEUE_SIZE must be 2^k - 1, k >= 2.
+`ifndef TB_QUEUE_SIZE
+  `define TB_QUEUE_SIZE 7
+`endif
+`ifndef TB_DATA_WIDTH
+  `define TB_DATA_WIDTH 16
+`endif
+  localparam int QUEUE_SIZE = `TB_QUEUE_SIZE;
+  localparam int DATA_WIDTH = `TB_DATA_WIDTH;
   localparam bit ENQ_ENA    = 1;
 
   `define TB_CHECK_INTERNAL check_root_capacity(); check_pair_heap();

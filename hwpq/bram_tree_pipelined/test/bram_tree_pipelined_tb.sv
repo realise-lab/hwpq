@@ -2,8 +2,15 @@
 // bram_tree_pipelined shim for the shared testbench body (test/common/hwpq_tb_common.svh).
 
 module bram_tree_pipelined_tb;
-  localparam int QUEUE_SIZE = 15;
-  localparam int DATA_WIDTH = 16;
+  // Default size; a run may set TB_QUEUE_SIZE and TB_DATA_WIDTH.
+`ifndef TB_QUEUE_SIZE
+  `define TB_QUEUE_SIZE 15
+`endif
+`ifndef TB_DATA_WIDTH
+  `define TB_DATA_WIDTH 16
+`endif
+  localparam int QUEUE_SIZE = `TB_QUEUE_SIZE;
+  localparam int DATA_WIDTH = `TB_DATA_WIDTH;
   localparam bit ENQ_ENA    = 0;
 
   // o_write_ready means not busy (sift_done) here, never full: there is no enqueue path.
@@ -57,9 +64,8 @@ module bram_tree_pipelined_tb;
 
   // The heap invariant over the WHOLE tree, including the BRAM levels: not
   // proven for this module, since formal only reaches QUEUE_SIZE=7 (one BRAM
-  // level) at DATA_WIDTH=2 (too few payloads to order). This testbench runs
-  // QUEUE_SIZE=15, DATA_WIDTH=16: two BRAM levels and a real payload alphabet,
-  // unreachable by proof, so simulation covers it instead.
+  // level) at DATA_WIDTH=2 (too few payloads to order). Simulation covers it at
+  // sizes with two or more BRAM levels and a real payload alphabet.
   //
   // LAYOUT, read off the RTL. Levels 0 and 1 are registers (level_0, level_1[2]);
   // levels 2..TREE_DEPTH-1 are one rams_tdp_rf_rf per level in the gen_bram

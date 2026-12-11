@@ -2,8 +2,15 @@
 // register_tree shim for the shared testbench body 
 
 module register_tree_tb;
-  localparam int QUEUE_SIZE = 31;
-  localparam int DATA_WIDTH = 16;
+  // Default size; a run may set TB_QUEUE_SIZE and TB_DATA_WIDTH.
+`ifndef TB_QUEUE_SIZE
+  `define TB_QUEUE_SIZE 31
+`endif
+`ifndef TB_DATA_WIDTH
+  `define TB_DATA_WIDTH 16
+`endif
+  localparam int QUEUE_SIZE = `TB_QUEUE_SIZE;
+  localparam int DATA_WIDTH = `TB_DATA_WIDTH;
   localparam bit ENQ_ENA    = 1;
 
   `define TB_CHECK_INTERNAL if (u_dut.head_valid) check_heap();

@@ -2,8 +2,15 @@
 // register_array_pipelined shim for the shared testbench body
 
 module register_array_pipelined_tb;
-  localparam int QUEUE_SIZE = 64;
-  localparam int DATA_WIDTH = 16;
+  // Default size; a run may set TB_QUEUE_SIZE and TB_DATA_WIDTH.
+`ifndef TB_QUEUE_SIZE
+  `define TB_QUEUE_SIZE 64
+`endif
+`ifndef TB_DATA_WIDTH
+  `define TB_DATA_WIDTH 16
+`endif
+  localparam int QUEUE_SIZE = `TB_QUEUE_SIZE;
+  localparam int DATA_WIDTH = `TB_DATA_WIDTH;
   localparam bit ENQ_ENA    = 1;
 
   // One cycle to settle after a command.
