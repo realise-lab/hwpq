@@ -10,6 +10,8 @@ module register_tree_pipelined_enq0_tb;
 
   // One level a cycle on alternating parity, across the depth.
   `define TB_MAX_SETTLE ($clog2(QUEUE_SIZE) - ($clog2(QUEUE_SIZE) % 2 == 0))
+  // A command at most every other cycle; two levels settle in one cycle with both readies low.
+  `define TB_UNREACHABLE (COV_ALL_B2B | (QUEUE_SIZE == 3 ? 32'b1 << COV_ACC_SETTLING : 32'b0))
   `include "hwpq_tb_common.svh"
 
   register_tree_pipelined #(

@@ -14,6 +14,8 @@ module bram_tree_pipelined_tb;
   // The longer of the reset fill and a walk, four cycles a level.
   `define TB_MAX_SETTLE ((QUEUE_SIZE + 2 > 4 * $clog2(QUEUE_SIZE + 1) + 1) ? QUEUE_SIZE + 2 \
                                                                 : 4 * $clog2(QUEUE_SIZE + 1) + 1)
+  // Busy after every command, with both readies low.
+  `define TB_UNREACHABLE (COV_ALL_B2B | (32'b1 << COV_ACC_SETTLING))
   `include "hwpq_tb_common.svh"
 
   bram_tree_pipelined #(

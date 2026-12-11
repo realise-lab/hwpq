@@ -9,6 +9,8 @@
   and, where needed:
     `define TB_CAPACITY <expr>       elements the DUT holds; default QUEUE_SIZE
     `define TB_TRACKS_FULL 0         o_write_ready does not mean "not full" (replace-only only)
+    `define TB_UNREACHABLE <mask>    coverage bins the DUT cannot reach, from the COV_* names and
+                                     cov_b2b(OP_.., OP_..); a declared bin that is hit fails
     `define TB_CHECK_INTERNAL <stmt> white-box check, run at the first idle edge after each
                                      command; any variable it reads must be declared before
                                      the include
@@ -18,7 +20,7 @@
 
   Layers, by name prefix: drv_ drives the pins, op_ composes driver calls, test_ composes
   operations; the monitor (mon_) alone decides what was accepted and writes the model (mdl_);
-  chk_ asserts, called only by the monitor.
+  chk_ asserts and cov_ counts, both called only by the monitor.
 */
 
 `ifndef TB_MAX_SETTLE
@@ -29,6 +31,9 @@
 `endif
 `ifndef TB_TRACKS_FULL
   `define TB_TRACKS_FULL 1
+`endif
+`ifndef TB_UNREACHABLE
+  `define TB_UNREACHABLE 32'b0
 `endif
 `ifndef TB_CHECK_INTERNAL
   `define TB_CHECK_INTERNAL
@@ -98,6 +103,7 @@ endtask
 
 `include "tb_model.svh"
 `include "tb_checks.svh"
+`include "tb_coverage.svh"
 `include "tb_monitor.svh"
 `include "tb_driver.svh"
 `include "tb_ops.svh"
@@ -122,5 +128,6 @@ initial begin
   begin_test("reset at random");      test_reset_random();
 
   chk_report_settle();
+  cov_report();
   end_run();
 end

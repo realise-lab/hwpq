@@ -8,6 +8,8 @@ module register_array_pipelined_tb;
 
   // One cycle to settle after a command.
   `define TB_MAX_SETTLE 1
+  // Its one busy cycle drops both readies.
+  `define TB_UNREACHABLE (32'b1 << COV_ACC_SETTLING)
   `include "hwpq_tb_common.svh"
 
   register_array_pipelined #(

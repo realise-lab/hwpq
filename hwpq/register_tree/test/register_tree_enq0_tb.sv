@@ -10,6 +10,8 @@ module register_tree_enq0_tb;
 
   // Two levels a cycle: a replace sinks below the root.
   `define TB_MAX_SETTLE ($clog2(QUEUE_SIZE) / 2)
+  // A command at most every other cycle; two levels settle in one cycle with both readies low.
+  `define TB_UNREACHABLE (COV_ALL_B2B | (QUEUE_SIZE == 3 ? 32'b1 << COV_ACC_SETTLING : 32'b0))
   `include "hwpq_tb_common.svh"
 
   register_tree #(

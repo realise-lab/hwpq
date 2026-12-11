@@ -9,6 +9,8 @@ module systolic_array_tb;
   `define TB_CAPACITY (QUEUE_SIZE - 2)
   // One cycle to settle after a command.
   `define TB_MAX_SETTLE 1
+  // o_read_ready drops for the cycle after a read.
+  `define TB_UNREACHABLE cov_b2b(OP_DEQ, OP_DEQ)
   `include "hwpq_tb_common.svh"
 
   systolic_array #(

@@ -12,6 +12,8 @@ module bram_tree_tb;
   // The longer of the reset fill, a pair a cycle, and a walk, a level a cycle.
   `define TB_MAX_SETTLE (((QUEUE_SIZE - 1) / 2 > $clog2(QUEUE_SIZE + 1)) ? (QUEUE_SIZE - 1) / 2 \
                                                            : $clog2(QUEUE_SIZE + 1))
+  // The root refills before the next read, and a walk holds both readies low.
+  `define TB_UNREACHABLE (cov_b2b(OP_DEQ, OP_DEQ) | (32'b1 << COV_ACC_SETTLING))
   `include "hwpq_tb_common.svh"
 
   bram_tree #(

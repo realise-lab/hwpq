@@ -8,6 +8,9 @@ module register_array_tb;
 
   // No busy state: the readies match the model every cycle.
   `define TB_MAX_SETTLE 0
+  // No busy state: a replace is always taken and the readies are always exact.
+  `define TB_UNREACHABLE ((32'b1 << COV_REF_REP) | (32'b1 << COV_ACC_SETTLING) | \
+                          (32'b1 << COV_REF_SETTLING) | (32'b1 << COV_RST_SETTLING))
   `include "hwpq_tb_common.svh"
 
   register_array #(
