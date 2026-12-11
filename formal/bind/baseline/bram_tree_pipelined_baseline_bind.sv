@@ -19,13 +19,7 @@ bind bram_tree_pipelined hwpq_spec #(
     .ENQ_ENA    (1'b0),
     .MAX_SETTLE (14),
     .HAS_FULL   (1'b0),
-    .CAPACITY   (QUEUE_SIZE),
-`ifdef HWPQ_UNGATED
-    // run.sh --ungated: drop the workaround and reproduce the recorded defect.
-    .ASSUME_FILL_FIRST (1'b0)
-`else
-    .ASSUME_FILL_FIRST (1'b1)
-`endif
+    .CAPACITY   (QUEUE_SIZE)
 ) u_spec (
     .i_CLK        (i_CLK),
     .i_RSTn       (i_RSTn),

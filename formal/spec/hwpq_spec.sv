@@ -30,13 +30,6 @@ module hwpq_spec #(
     // when they already match the next cycle. Must be tight: c_settle_tight checks it.
     parameter int MAX_SETTLE = 1,
 
-    // Assume a replace-only queue is filled before anything is read from it -
-    // the initialisation convention its callers are expected to follow. Hides
-    // bugs that need a read during fill; set 0 for an ungated run that
-    // exercises them. Ignored when ENQ_ENA=1, which has a real enqueue path
-    // and no placeholders to strand.
-    parameter bit ASSUME_FILL_FIRST = 1,
-
     // Does o_write_ready actually drop when the queue is full. The mirror of
     // the testbench's TB_TRACKS_FULL: a replace-only DUT with no enqueue path
     // gates nothing on fullness and reports o_write_ready = !busy. Not the same
@@ -168,27 +161,26 @@ module hwpq_spec #(
     else occ <= occ_next;
   end
 
-  // the fill-before-read convention
+  // The replace-only fill
 
-  logic filled_once;
+  // A replace-only queue boots with every slot a placeholder, which outranks any payload, so
+  // reads stay closed until replaces have evicted them all. Defined on occ, not on the readies,
+  // because !o_write_ready can mean busy rather than full.
+  logic filled;
   always_ff @(posedge i_CLK or negedge i_RSTn) begin
-    if (!i_RSTn) filled_once <= 1'b0;
-    // Defined on occ because !o_write_ready can mean busy rather than full.
-    else if (occ >= OCC_W'(CAPACITY)) filled_once <= 1'b1;
+    if (!i_RSTn) filled <= 1'b0;
+    else if (occ_next >= OCC_W'(CAPACITY)) filled <= 1'b1;
   end
 
   generate
-    if (!ENQ_ENA && ASSUME_FILL_FIRST) begin : g_fill_first
-      am_fill_before_read : assume property (@(posedge i_CLK) disable iff (!i_RSTn)
-          !filled_once |-> !cmd_dequeue);
+    if (!ENQ_ENA) begin : g_fill
+      a_fill_reads_closed : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
+          !filled |-> !o_read_ready);
     end
   endgenerate
 
-  // Under the convention the caller does not read during the fill phase, so
-  // o_read_ready is unobservable there BY CONTRACT and the occupancy properties
-  // must not assert over it. Folds to constant 1 wherever the convention does not
-  // apply, so enqueue-capable and --ungated builds assert over every cycle.
-  wire fill_scope = (ENQ_ENA || !ASSUME_FILL_FIRST) || filled_once;
+  // Read liveness starts once the fill is done; constant 1 in enqueue-capable builds.
+  wire fill_done = ENQ_ENA || filled;
 
   a_occ_bounded : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       settled |-> occ <= OCC_W'(CAPACITY));
@@ -196,10 +188,10 @@ module hwpq_spec #(
   // The readies are honest when high, and exact once the caller has been quiet for MAX_SETTLE
   // cycles.
   a_read_ready_honest : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
-      fill_scope && o_read_ready |-> occ != 0);
+      o_read_ready |-> occ != 0);
 
   a_read_ready_live : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
-      quiet && fill_scope && occ != 0 |-> o_read_ready);
+      quiet && fill_done && occ != 0 |-> o_read_ready);
 
   generate
     if (HAS_FULL) begin : g_occ_full
@@ -274,7 +266,7 @@ module hwpq_spec #(
 
   // no silent loss: if a copy should be resident, the DUT must not claim empty
   a_no_loss : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
-      quiet && fill_scope && cnt > 0 |-> o_read_ready);
+      quiet && fill_done && cnt > 0 |-> o_read_ready);
 
   // the head outranks everything resident
   a_head_is_max : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
@@ -356,7 +348,7 @@ module hwpq_spec #(
   generate
     if (MAX_SETTLE > 0) begin : g_settle_tight
       c_settle_tight : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
-          fill_scope && quiet_cnt == QW'(MAX_SETTLE - 1) && !readies_exact);
+          fill_done && quiet_cnt == QW'(MAX_SETTLE - 1) && !readies_exact);
     end
   endgenerate
 

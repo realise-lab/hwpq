@@ -94,7 +94,7 @@ The shell half defines three functions:
 
 `backend_launch` must invoke the tool so that it sources `formal/drive.tcl` with
 `HWPQ_CFG`, `FORMAL_BACKEND`, `HWPQ_OUTDIR`, and the variables `run.sh` exports
-(`FORMAL_BACKEND_DIR`, `HWPQ_SELFTEST`, `HWPQ_UNGATED`) visible in the
+(`FORMAL_BACKEND_DIR`, `HWPQ_SELFTEST`) visible in the
 environment. It must apply `$TIMEOUT` and propagate the tool's exit code.
 
 `backend::analyze` and `backend::elaborate` must not let a failure escape as a

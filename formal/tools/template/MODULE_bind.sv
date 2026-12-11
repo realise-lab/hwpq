@@ -14,23 +14,15 @@ bind @MODULE@ hwpq_spec #(
     // so it tracks QUEUE_SIZE; c_settle_tight fails a bound that is loose.
     .MAX_SETTLE (1),
 
-    // ANSWER 2: HAS_FULL. Does !o_write_ready actually mean full, or only
-    // busy? A replace-only DUT with no enqueue path gates nothing on fullness.
-    // This is NOT the same question as ENQ_ENA.
-    .HAS_FULL   (1'b1),
-
-    // ANSWER 3: CAPACITY. How many elements the DUT really holds, if that is
+    // ANSWER 2: CAPACITY. How many elements the DUT really holds, if that is
     // not QUEUE_SIZE. Omit unless it differs. HAS_FULL=0 is not a workaround
     // for a capacity mismatch: it silently drops the write-side full checks.
-    // .CAPACITY (QUEUE_SIZE - 2),
+    // .CAPACITY   (QUEUE_SIZE - 2),
 
-`ifdef HWPQ_UNGATED
-    // run.sh --ungated drops the switchable assumptions so a recorded
-    // shortcoming reproduces. Delete this block if no assumption applies.
-    .ASSUME_FILL_FIRST (1'b0)
-`else
-    .ASSUME_FILL_FIRST (1'b1)
-`endif
+    // ANSWER 3: HAS_FULL. Does !o_write_ready actually mean full, or only
+    // busy? A replace-only DUT with no enqueue path gates nothing on fullness.
+    // This is NOT the same question as ENQ_ENA.
+    .HAS_FULL   (1'b1)
 ) u_spec (
     .i_CLK        (i_CLK),
     .i_RSTn       (i_RSTn),

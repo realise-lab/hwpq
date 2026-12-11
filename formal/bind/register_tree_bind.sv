@@ -10,13 +10,7 @@ bind register_tree hwpq_spec #(
     .DATA_WIDTH (DATA_WIDTH),
     .ENQ_ENA    (ENQ_ENA),
     .MAX_SETTLE (ENQ_ENA ? SETTLE_MAX : SINK_CYCLES),
-    .HAS_FULL   (1'b1),
-`ifdef HWPQ_UNGATED
-    // run.sh --ungated: drop the workaround and reproduce the recorded defect.
-    .ASSUME_FILL_FIRST (1'b0)
-`else
-    .ASSUME_FILL_FIRST (1'b1)
-`endif
+    .HAS_FULL   (1'b1)
 ) u_spec (
     .i_CLK        (i_CLK),
     .i_RSTn       (i_RSTn),
