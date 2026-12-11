@@ -42,7 +42,7 @@
 
 - `vivado-synthesis_tcl/` - Tcl scripts for Vivado synthesis.
 
-- `test/` - The shared simulation testbench (`test/run_all_sims.sh` runs every architecture) and the cycle profiler (`test/perf/cycle_profile.sh`).
+- `test/` - The shared simulation testbench (`test/run_all_sims.sh` runs every architecture; see `test/README.md`) and the cycle profiler (`test/perf/cycle_profile.sh`).
 
 - `formal/` - Formal verification of the architectures against one shared specification; see [`formal/docs/README.md`](formal/docs/README.md).
 
