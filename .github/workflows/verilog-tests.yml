@@ -9,22 +9,17 @@ on:
 jobs:
   simulate_suite:
     name: Functionality Verification
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/johnsony0/hwpq:latest
-      options: --user root
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Ensure environment tools are ready
+      - name: Install Icarus Verilog
         run: |
-          if ! command -v iverilog &> /dev/null; then
-            apt-get update && apt-get install -y iverilog grep
-          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends iverilog
           iverilog -V | head -n 1
-          chmod +x test/run_sim.sh test/run_all_sims.sh
 
       - name: Run test suite
         run: test/run_all_sims.sh
