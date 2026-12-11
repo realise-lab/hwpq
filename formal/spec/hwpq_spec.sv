@@ -164,7 +164,7 @@ module hwpq_spec #(
   always_ff @(posedge i_CLK or negedge i_RSTn) begin
     if (!i_RSTn) quiet_cnt <= '0;
     else if (acc_enq || acc_deq || acc_rep) quiet_cnt <= '0;
-    else if (quiet_cnt < QW'(MAX_SETTLE)) quiet_cnt <= quiet_cnt + QW'(1);
+    else if (quiet_cnt != QW'(MAX_SETTLE)) quiet_cnt <= quiet_cnt + QW'(1);
   end
   wire quiet = quiet_cnt == QW'(MAX_SETTLE);
 
