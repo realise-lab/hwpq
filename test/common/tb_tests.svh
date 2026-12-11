@@ -6,7 +6,6 @@ int stress_test_iters = 100 >  2 * QUEUE_SIZE ? 100 : 2 * QUEUE_SIZE;
 task automatic reset_case(input operation_t op, input int delay, input int predrain, input string what);
   begin
     apply_reset();
-    model_reset();
     refill_after_reset();
     for (int i = 0; i < predrain; i++) dequeue();
     reset_during(op, delay);
@@ -31,20 +30,12 @@ task automatic test_enq_enabled();
     $display("\nTest Case 1: Dequeue Test (ENQ_ENA enabled)");
     for (int i = 0; i < QUEUE_SIZE / 2; i++) begin
       dequeue();
-      if (o_read_ready)
-        assert (o_data == ref_queue[0])
-        else begin error_count++; $error("Dequeue: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
-      else
-        assert (o_data == '0)
-        else begin error_count++; $error("Dequeue: mismatch -> expected %d, got %d", '0, o_data); end
     end
 
     $display("\nTest Case 2: Enqueue Test (ENQ_ENA enabled)");
     for (int i = 0; i < QUEUE_SIZE / 2; i++) begin
       random_value = rand_value();
       enqueue(random_value);
-      assert (o_data == ref_queue[0])
-      else begin error_count++; $error("Enqueue: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
     end
     assert (!o_write_ready)
     else begin error_count++; $error("The queue should be filled after enqueue!"); end
@@ -53,8 +44,6 @@ task automatic test_enq_enabled();
     for (int i = 0; i < QUEUE_SIZE / 2; i++) begin
       random_value = rand_value();
       replace(random_value);
-      assert (o_data == ref_queue[0])
-      else begin error_count++; $error("Replace: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
     end
 
     $display("\nTest Case 4: Stress Test (ENQ_ENA enabled)");
@@ -67,23 +56,13 @@ task automatic test_enq_enabled();
         ENQUEUE: begin
           random_value = rand_value();
           enqueue(random_value);
-          assert (o_data == ref_queue[0])
-          else begin error_count++; $error("Random Enqueue: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
         end
         DEQUEUE: begin
           dequeue();
-          if (o_read_ready)
-            assert (o_data == ref_queue[0])
-            else begin error_count++; $error("Random Dequeue: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
-          else
-            assert (o_data == '0)
-            else begin error_count++; $error("Random Dequeue: mismatch -> expected %d, got %d", '0, o_data); end
         end
         REPLACE: begin
           random_value = rand_value();
           replace(random_value);
-          assert (o_data == ref_queue[0])
-          else begin error_count++; $error("Random Replace: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
         end
       endcase
     end
@@ -98,7 +77,6 @@ task automatic test_enq_disabled();
     for (int i = 0; i < QUEUE_SIZE; i++) begin
       random_value = rand_value();
       replace_init(random_value);
-      model_replace(random_value);
     end
     poll_settled();
 
@@ -110,12 +88,6 @@ task automatic test_enq_disabled();
     end
     for (int i = 0; i < QUEUE_SIZE / 2; i++) begin
       dequeue();
-      if (o_read_ready)
-        assert (o_data == ref_queue[0])
-        else begin error_count++; $error("Dequeue: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
-      else
-        assert (o_data == 'd0)
-        else begin error_count++; $error("Dequeue: mismatch -> expected %d, got %d", 'd0, o_data); end
     end
 
     $display("\nTest Case 6: Enqueue Test (ENQ_ENA disabled — should be a no-op)");
@@ -125,8 +97,6 @@ task automatic test_enq_disabled();
     for (int i = 0; i < QUEUE_SIZE / 2; i++) begin
       random_value = rand_value();
       enqueue(random_value);
-      assert (o_data == ref_queue[0])
-      else begin error_count++; $error("Enqueue: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
     end
     assert (o_data == o_data_prev)
     else begin error_count++; $error("The queue should not have changed!"); end
@@ -149,8 +119,6 @@ task automatic test_enq_disabled();
     for (int i = 0; i < QUEUE_SIZE / 2; i++) begin
       random_value = rand_value();
       replace(random_value);
-      assert (o_data == ref_queue[0])
-      else begin error_count++; $error("Replace: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
     end
 
     $display("\nTest Case 8: Stress Test (ENQ_ENA disabled)");
@@ -160,18 +128,10 @@ task automatic test_enq_disabled();
       case (random_operation)
         DEQUEUE: begin
           dequeue();
-          if (o_read_ready)
-            assert (o_data == ref_queue[0])
-            else begin error_count++; $error("Random Dequeue: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
-          else
-            assert (o_data == '0)
-            else begin error_count++; $error("Random Dequeue: mismatch -> expected %d, got %d", '0, o_data); end
         end
         REPLACE: begin
           random_value = rand_value();
           replace(random_value);
-          assert (o_data == ref_queue[0])
-          else begin error_count++; $error("Random Replace: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
         end
       endcase
     end
@@ -184,10 +144,8 @@ task automatic test_reset_midstream();
 
     // Quiescent reset with the queue full.
     apply_reset();
-    model_reset();
     refill_after_reset();
     apply_reset();
-    model_reset();
     check_reset_emptied("full, quiescent");
     refill_and_drain_check("full, quiescent");
 
@@ -213,11 +171,9 @@ task automatic test_reset_shallow();
   begin
     $display("\nTest Case 9b: Repeated resets at shallow occupancy");
     apply_reset();
-    model_reset();
     for (int i = 0; i < QUEUE_SIZE * 3 / 4; i++) enqueue(rand_value());
     for (int r = 0; r < 16; r++) begin
       apply_reset();
-      model_reset();
       for (int i = 0; i < (QUEUE_SIZE + 3) / 4; i++) enqueue(rand_value());
       drain_and_compare($sformatf("shallow fill %0d", r));
     end
@@ -234,7 +190,6 @@ task automatic test_impolite();
     // physically full of '1 placeholders but logically empty and gates
     // o_read_ready on the head not being one. Both must refuse the read.
     apply_reset();
-    model_reset();
     assert (!o_read_ready)
     else begin error_count++; $error("Impolite: a freshly reset queue advertises data"); end
     for (int i = 0; i < 3; i++) check_inert(1'b0, 1'b1, "dequeue on empty");
@@ -245,7 +200,6 @@ task automatic test_impolite();
     // datapath, so the check is trivially true there and kept for uniformity.
     if (`TB_TRACKS_FULL) begin
       apply_reset();
-      model_reset();
       refill_after_reset();
       assert (!o_write_ready)
       else begin error_count++; $error("Impolite: the queue did not fill, so enqueue-on-full is untested"); end
@@ -254,12 +208,6 @@ task automatic test_impolite();
       // so drain the whole thing in order rather than reading the head.
       for (int i = 0; i < QUEUE_SIZE; i++) begin
         dequeue();
-        if (o_read_ready)
-          assert (o_data == ref_queue[0])
-          else begin error_count++; $error("Impolite: post enqueue-on-full drain step %0d -> expected %d, got %d", i, ref_queue[0], o_data); end
-        else
-          assert (o_data == '0)
-          else begin error_count++; $error("Impolite: post enqueue-on-full drain step %0d, now empty -> expected 0, got %d", i, o_data); end
       end
       assert (!o_read_ready)
       else begin error_count++; $error("Impolite: queue did not empty after enqueue-on-full"); end
@@ -273,7 +221,6 @@ task automatic test_narrow_alphabet();
     narrow_alphabet = 1;
 
     apply_reset();
-    model_reset();
     refill_after_reset();
 
     for (int i = 0; i < stress_test_iters; i++) begin
@@ -281,22 +228,12 @@ task automatic test_narrow_alphabet();
       case (random_operation)
         ENQUEUE: begin
           enqueue(rand_value());
-          assert (o_data == ref_queue[0])
-          else begin error_count++; $error("Narrow enqueue: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
         end
         DEQUEUE: begin
           dequeue();
-          if (o_read_ready)
-            assert (o_data == ref_queue[0])
-            else begin error_count++; $error("Narrow dequeue: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
-          else
-            assert (o_data == '0)
-            else begin error_count++; $error("Narrow dequeue: mismatch -> expected %d, got %d", '0, o_data); end
         end
         REPLACE: begin
           replace(rand_value());
-          assert (o_data == ref_queue[0])
-          else begin error_count++; $error("Narrow replace: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
         end
       endcase
     end
@@ -307,7 +244,6 @@ task automatic test_narrow_alphabet();
 
     narrow_alphabet = 0;
     apply_reset();
-    model_reset();
     refill_after_reset();
   end
 endtask
@@ -317,7 +253,6 @@ task automatic test_ready_valid_master();
     $display("\nTest Case 12: Conventional ready/valid master");
 
     apply_reset();
-    model_reset();
     refill_after_reset();
     check_readies_independent("full");
 
@@ -331,30 +266,23 @@ task automatic test_ready_valid_master();
       case (random_operation)
         ENQUEUE: begin
           master_op(ENQUEUE, random_value);
-          if (ENQ_ENA) model_push(random_value);
         end
         DEQUEUE: begin
           master_op(DEQUEUE, random_value);
-          model_pop();
         end
         REPLACE: begin
           master_op(REPLACE, random_value);
-          model_replace(random_value);
         end
       endcase
 
       poll_settled();
       check_readies("after master op");
-      if (o_read_ready)
-        assert (o_data == ref_queue[0])
-        else begin error_count++; $error("Master op %0d: mismatch -> expected %d, got %d", random_operation, ref_queue[0], o_data); end
 
       if (i % 20 == 0) check_readies_independent("mid-master");
     end
 
     drain_and_compare("after master traffic");
     apply_reset();
-    model_reset();
     refill_after_reset();
   end
 endtask
@@ -368,12 +296,6 @@ task automatic test_drain();
     // Bounded to QUEUE_SIZE+1 iterations (iverilog -g2012 has no break)
     for (int i = 0; o_read_ready && i <= QUEUE_SIZE; i++) begin
       dequeue();
-      if (o_read_ready)
-        assert (o_data == ref_queue[0])
-        else begin error_count++; $error("Drain dequeue: mismatch -> expected %d, got %d", ref_queue[0], o_data); end
-      else
-        assert (o_data == '0)
-        else begin error_count++; $error("Drain dequeue (now empty): expected 0, got %d", o_data); end
     end
 
     assert (!o_read_ready)
@@ -406,8 +328,6 @@ task automatic read_then_write(input logic rep, input logic [DATA_WIDTH-1:0] rv,
     i_wrt  = rep;
     i_read = 1;
     i_data = rv;
-    if (rep) model_replace(rv);
-    else     model_pop();
     @(posedge i_CLK);
     @(negedge i_CLK);
     i_wrt  = 1;
@@ -416,14 +336,11 @@ task automatic read_then_write(input logic rep, input logic [DATA_WIDTH-1:0] rv,
     #1;
     assert (o_write_ready)
     else begin error_count++; $error("Read recovery: write refused in the cycle after a read"); end
-    model_push(wv);
     @(posedge i_CLK);
     @(negedge i_CLK);
     clear_cmd();
     poll_settled();
     check_readies("after read-then-write");
-    assert (o_data == ref_queue[0])
-    else begin error_count++; $error("Read recovery: head -> expected %d, got %d", ref_queue[0], o_data); end
   end
 endtask
 
@@ -431,7 +348,6 @@ task automatic test_read_recovery();
   begin
     $display("\nRead-recovery Phase: write in the cycle after a read");
     apply_reset();
-    model_reset();
     for (int i = 0; i < `TB_CAPACITY / 2; i++) enqueue(rand_value());
     for (int i = 0; i < 20 * stress_test_iters; i++) begin
       if (ref_queue_size == 0)

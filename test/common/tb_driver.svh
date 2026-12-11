@@ -99,7 +99,6 @@ task automatic enqueue(input logic [DATA_WIDTH-1:0] value);
       i_read = 0;
       i_data = value;
       // ENQ_ENA=0 DUTs ignore the enqueue, so the model must not change either.
-      if (ENQ_ENA) model_push(value);
     end else begin
       $display("Enqueue: model is full, skipping enqueue");
     end
@@ -121,7 +120,6 @@ task automatic dequeue();
       i_wrt  = 0;
       i_read = 1;
       i_data = 0;
-      model_pop();
     end else begin
       $display("Dequeue: model is empty, skipping dequeue");
     end
@@ -142,7 +140,6 @@ task automatic replace(input logic [DATA_WIDTH-1:0] value);
     i_read = 1;
     i_data = value;
     // Decided by the model, not by o_read_ready: on an empty queue a replace is an insert.
-    model_replace(value);
     @(posedge i_CLK);
     @(negedge i_CLK);
     clear_cmd();
@@ -180,7 +177,7 @@ task automatic apply_reset();
 endtask
 
 // Fill a freshly reset queue to capacity.
-// Only valid immediately after model_reset(): the ENQ_ENA=0 arm assumes every
+// Only valid immediately after a reset: the ENQ_ENA=0 arm assumes every
 // slot still holds a placeholder, and it must fill completely before any read,
 // because a resident placeholder outranks the payload and gates o_read_ready
 // low: the fill-before-read contract.
@@ -192,7 +189,6 @@ task automatic refill_after_reset();
         enqueue(random_value);
       end else begin
         replace_init(random_value);
-        model_replace(random_value);
       end
     end
     poll_settled();
@@ -220,7 +216,6 @@ task automatic reset_during(input operation_t op, input int delay);
     clear_cmd();
     repeat (delay) @(negedge i_CLK);
     apply_reset();
-    model_reset();
   end
 endtask
 
@@ -277,8 +272,6 @@ task automatic master_op(input operation_t op, input logic [DATA_WIDTH-1:0] valu
     @(negedge i_CLK);
     clear_cmd();
     if (op != ENQUEUE) read_recovery();
-    // The caller updates the model after this returns, so a model-based poll here
-    // would wait on a stale count; the caller polls instead.
   end
 endtask
 

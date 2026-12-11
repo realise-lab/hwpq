@@ -16,14 +16,8 @@ task automatic check_readies_honest(input string where);
   else begin error_count++; $error("Readies (%s): o_write_ready high on a full model", where); end
 endtask
 
-//  The readies, checked against the model.
-//
-// Gating the model's updates on the DUT's own ready signals would make it
-// unable to disagree with the DUT: "refuses work it should accept" would be
-// structurally uncatchable.
-//
-// This inverts the dependency. The model owns its occupancy and the readies are
-// an assertion about it, not an input to it.
+// At an idle point: the readies match the model exactly, an empty queue reads 0, and the DUT's
+// internal check holds.
 task automatic check_readies(input string where);
   begin
     // Unconditional: the heap invariant holds through the fill phase too, and
@@ -34,6 +28,10 @@ task automatic check_readies(input string where);
       assert (o_read_ready == (ref_queue_size != 0))
       else begin error_count++; $error("Readies (%s): o_read_ready=%0b but the model holds %0d element(s)",
                                        where, o_read_ready, ref_queue_size); end
+      // Empty and idle, the head reads 0.
+      if (ref_queue_size == 0)
+        assert (o_data == '0)
+        else begin error_count++; $error("Readies (%s): empty queue, head %0d", where, o_data); end
       if (`TB_TRACKS_FULL) begin
         assert (o_write_ready == (ref_queue_size != `TB_CAPACITY))
         else begin error_count++; $error("Readies (%s): o_write_ready=%0b but the model holds %0d of %0d",
@@ -60,12 +58,6 @@ task automatic refill_and_drain_check(input string what);
     refill_after_reset();
     for (int i = 0; i < QUEUE_SIZE; i++) begin
       dequeue();
-      if (o_read_ready)
-        assert (o_data == ref_queue[0])
-        else begin error_count++; $error("Reset (%s): drain step %0d -> expected %d, got %d", what, i, ref_queue[0], o_data); end
-      else
-        assert (o_data == '0)
-        else begin error_count++; $error("Reset (%s): drain step %0d, now empty -> expected 0, got %d", what, i, o_data); end
     end
     assert (!o_read_ready)
     else begin error_count++; $error("Reset (%s): queue did not empty after %0d dequeues", what, QUEUE_SIZE); end
@@ -81,12 +73,6 @@ task automatic drain_and_compare(input string what);
     held = ref_queue_size;
     for (int i = 0; i < held; i++) begin
       dequeue();
-      if (o_read_ready)
-        assert (o_data == ref_queue[0])
-        else begin error_count++; $error("Sequence (%s): step %0d of %0d -> expected %d, got %d", what, i, held, ref_queue[0], o_data); end
-      else
-        assert (o_data == '0)
-        else begin error_count++; $error("Sequence (%s): step %0d of %0d, now empty -> expected 0, got %d", what, i, held, o_data); end
     end
     assert (ref_queue_size == 0 && !o_read_ready)
     else begin error_count++; $error("Sequence (%s): queue did not empty (model %0d, o_read_ready=%0b)", what, ref_queue_size, o_read_ready); end
@@ -101,7 +87,6 @@ task automatic drain_compare_refill(input string what);
   begin
     drain_and_compare(what);
     apply_reset();
-    model_reset();
     refill_after_reset();
   end
 endtask

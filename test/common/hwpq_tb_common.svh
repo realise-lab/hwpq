@@ -1,7 +1,7 @@
 // shared testbench body for the HWPQ modules
 
 // One parameterized body `included by a thin per-module shim. This file declares the signals and
-// runs the tests; tb_model, tb_checks, tb_driver and tb_tests hold the parts, included below.
+// runs the tests; tb_model, tb_monitor, tb_checks, tb_driver and tb_tests hold the parts.
 
 /*
   WHAT THE SHIM MUST PROVIDE (before the include):
@@ -51,8 +51,8 @@
       operation waits until the readies match the model; an ENQ_ENA=0 queue still filling
       waits for settled instead. Replace waits on o_read_ready, or on o_write_ready when
       the model is empty; an ENQ_ENA=0 build takes it on either ready
-    - o_data == '0 holds only when EMPTY AND NOT BUSY. Mid-settle o_data is stale,
-      so the zero-check is guarded by if (o_read_ready). 
+    - Empty and idle, o_data reads '0. While the DUT is busy it may be stale, so the head is
+      checked only while o_read_ready is high.
 */
 
 `ifndef TB_TRACKS_FULL
@@ -113,6 +113,7 @@ task automatic end_run();
 endtask
 
 `include "tb_model.svh"
+`include "tb_monitor.svh"
 `include "tb_checks.svh"
 `include "tb_driver.svh"
 `include "tb_tests.svh"
@@ -127,7 +128,6 @@ initial begin
   i_wrt  = 0;
   i_read = 0;
   i_data = 0;
-  ref_queue      = {};
   ref_queue_prev = {};
 
   apply_reset();
