@@ -1,8 +1,8 @@
 # Formal verification suite for HWPQ
 
 One interface-only specification binds unchanged to every architecture in the
-library, so adding a design to the suite costs two short files. Eight
-architectures are proved across fourteen configurations.
+library, so adding a design to the suite costs two short files. Nine
+architectures are proved across sixteen configurations.
 
 This document is the manual: how to run the suite, what a module must do to be
 provable by it, and how to add one. What the suite found, and the justification
@@ -16,6 +16,11 @@ command is accepted only when the matching ready is high, occupancy tracks the
 commands actually accepted, the head is the maximum resident element, and no
 element is lost or duplicated. White-box addenda add per-module claims the
 interface cannot see.
+
+The hybrid is proved in two halves that share `spec/hybrid_tree_contract.sv`.
+`hybrid_tree_pair` proves its pair tree meets the contract, and
+`hybrid_systolic_heap_standin` proves the hybrid over stand-in trees that assume it.
+Both run at the same tree size, so together they cover the whole design.
 
 It does not prove throughput, timing, area, or anything about `hybrid_tree`,
 which is outside both the simulation suite and formal scope. Proofs run at small
@@ -60,7 +65,7 @@ Everything a run generates goes to
 | `bind/*.sv` | per-module bind plus reset harness |
 | `spec/hwpq_spec.sv` | the portable specification |
 | `spec/hwpq_*_aux.sv` | white-box addenda |
-| `backend/` | the eleven-proc backend contract |
+| `backend/` | the thirteen-proc backend contract |
 | `tools/regress.sh` | mutation sweep and baseline driver |
 | `tools/smoke.sh` | licence-free harness check |
 
@@ -127,7 +132,9 @@ everything vacuously with a fully green table.
    tool holds the declared reset inactive after init, so declaring a separate
    init reset keeps the DUT's `i_RSTn` free for mid-operation resets.
 2. Write `config/<module>.cfg`. Keys: `source`, `top`, `param`, `clock`,
-   `reset`, `module`, `allow_bounded`, `expect_cex`, `expect_cex_ungated`.
+   `reset`, `module`, `allow_bounded`, `expect_cex`, `expect_cex_ungated`, and
+   `helper` for a stage of white-box asserts to prove first and then assume;
+   stages run in config order.
 3. Run `--selftest`, then the proof.
 4. If the module keeps internal state the interface does not determine, add a
    white-box addendum and a second bind.
