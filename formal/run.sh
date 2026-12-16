@@ -5,30 +5,13 @@
 #   formal/run.sh <module>              prove it; expect exit 0
 #   formal/run.sh --selftest <module>   break one property on purpose;
 #                                       expect exit 1
-#   formal/run.sh --ungated <module>    drop the workaround assumptions and
-#                                       reproduce the recorded shortcomings;
-#                                       expect exit 0 (see below)
 #   formal/run.sh --all                 every module with a config
 #   formal/run.sh --timeout <secs> ...  wall-clock ceiling per configuration
 #                                       (default 1800; a run that exceeds it is
 #                                       mis-sized, not merely slow)
 #
-# GATED vs UNGATED
-#
-# Some proofs hold only under an assumption that papers over a known, recorded
-# defect. ASSUME_FILL_FIRST is the one such assumption in this suite. The default
-# (gated) run applies it, so work on everything else can continue; --ungated
-# drops it and reproduces the defect.
-#
-# Ungated does not mean "expect failure". Each config lists which properties are
-# supposed to break (expect_cex_ungated), so the run exits 0 if and only if
-# precisely those fail. Fixing a defect therefore fails the ungated run with
-# "expected cex that did not fire", which is the prompt to retire the
-# assumption. That makes each shortcoming a regression test rather than a
-# footnote.
-#
 # Everything a run generates - tool scratch, console log, property summary -
-# goes to formal/fv_proj/<module>[_selftest][_ungated]/ and nowhere else, so
+# goes to formal/fv_proj/<module>[_selftest]/ and nowhere else, so
 # the whole lot is one gitignored tree and one directory to delete.
 #
 # Runs from any working directory: paths resolve against the repo root.
@@ -37,7 +20,7 @@
 #
 # Most formal tools should be compatible with this driver. FORMAL_BACKEND selects
 # one of formal/backend/<name>.sh; see formal/backend/README.md. 
-# The licence-free stub and dryrun backends ship with the repo, so --all is runnable anywhere.
+# The licence-free stub backend ships with the repo, so --all is runnable anywhere.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -45,7 +28,6 @@ REPO_ROOT="$(dirname "${SCRIPT_DIR}")"
 cd "${REPO_ROOT}"
 
 SELFTEST=0
-UNGATED=0
 MODULES=()
 
 # Wall-clock ceiling per configuration, seconds. A proof that has not finished by
@@ -57,12 +39,11 @@ TIMEOUT="${HWPQ_TIMEOUT:-1800}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --selftest) SELFTEST=1 ;;
-    --ungated)  UNGATED=1 ;;
     --timeout)  shift; TIMEOUT="$1" ;;
     --all)      for f in formal/config/*.cfg; do
                   MODULES+=("$(basename "$f" .cfg)")
                 done ;;
-    -h|--help)  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*)         echo "unknown option: $1" >&2; exit 2 ;;
     *)          MODULES+=("$1") ;;
   esac
@@ -98,17 +79,15 @@ pick_backend() {
 
 BACKEND="${FORMAL_BACKEND:-}"
 if [ -z "$BACKEND" ]; then
-  # Autodetect among REAL tools only. stub and dryrun prove nothing, and picking
-  # one silently turns "no tool here" into a green run, which is how a self-test
-  # once passed against an empty property table. They run only when named.
-  for cand in $(backend_names | grep -vxE 'stub|dryrun'); do
+  # Autodetect among REAL tools only. stub proves nothing, and picking it silently would turn
+  # "no tool here" into a green run, so it runs only when named.
+  for cand in $(backend_names | grep -vx 'stub'); do
     if pick_backend "$cand"; then BACKEND="$cand"; break; fi
   done
   if [ -z "$BACKEND" ]; then
     echo "ERROR: no runnable formal tool backend in ${FORMAL_BACKEND_DIR}." >&2
-    echo "       Load the tool's environment first, or name a licence-free backend:" >&2
-    echo "       FORMAL_BACKEND=stub (plumbing) or FORMAL_BACKEND=dryrun (print the" >&2
-    echo "       build). Neither proves anything about the design." >&2
+    echo "       Load the tool's environment first, or name the licence-free backend:" >&2
+    echo "       FORMAL_BACKEND=stub, which proves nothing about the design." >&2
     exit 2
   fi
 else
@@ -124,15 +103,14 @@ else
   fi
 fi
 case "$BACKEND" in
-  stub|dryrun) echo "backend: ${BACKEND}   (licence-free: PROVES NOTHING about the design)" ;;
-  *)           echo "backend: ${BACKEND}" ;;
+  stub) echo "backend: ${BACKEND}   (licence-free: PROVES NOTHING about the design)" ;;
+  *)    echo "backend: ${BACKEND}" ;;
 esac
 
 # The modes travel to drive.tcl in the environment rather than on a command
 # line, because a tool's option for pre-running Tcl is spelled differently
 # across releases while $::env() is the same everywhere.
 export HWPQ_SELFTEST="$SELFTEST"
-export HWPQ_UNGATED="$UNGATED"
 
 overall=0
 for m in "${MODULES[@]}"; do
@@ -148,16 +126,12 @@ for m in "${MODULES[@]}"; do
   # artifact on disk belonged to whichever happened to run last.
   sfx=""
   [ "$SELFTEST" -eq 1 ] && sfx="${sfx}_selftest"
-  [ "$UNGATED"  -eq 1 ] && sfx="${sfx}_ungated"
   outdir="formal/fv_proj/${m}${sfx}"
   mkdir -p "$outdir"
   log="${outdir}/run.log"
   echo "############################################################"
   if [ "$SELFTEST" -eq 1 ]; then
     echo "# SELF-TEST: ${m}   (a broken property MUST make this exit 1)"
-  elif [ "$UNGATED" -eq 1 ]; then
-    echo "# UNGATED: ${m}   (workaround assumptions dropped; the recorded"
-    echo "#                  shortcomings MUST reproduce, and nothing else)"
   else
     echo "# PROVE: ${m}"
   fi
@@ -208,18 +182,8 @@ for m in "${MODULES[@]}"; do
     fi
   else
     case "$rc" in
-      0) if [ "$UNGATED" -eq 1 ]; then
-           echo "==> ${m}: PASS (ungated: recorded shortcomings reproduced exactly)"
-         else
-           echo "==> ${m}: PASS"
-         fi ;;
-      1) if [ "$UNGATED" -eq 1 ]; then
-           echo "==> ${m}: FAIL (ungated: the set of failures changed; either a" >&2
-           echo "    defect was fixed and its assumption should be retired, or a" >&2
-           echo "    new one appeared. Read ${log})" >&2
-         else
-           echo "==> ${m}: FAIL (proof failure: read ${log})"
-         fi
+      0) echo "==> ${m}: PASS" ;;
+      1) echo "==> ${m}: FAIL (proof failure: read ${log})"
          overall=1 ;;
       *) echo "==> ${m}: SCRIPT ERROR (exit ${rc}: read ${log})"; overall=2 ;;
     esac

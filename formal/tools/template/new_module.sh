@@ -86,5 +86,6 @@ cat <<'NEXT'
 Read the elaboration warnings BEFORE the property table. On a newly bound
 module the harness is the newer, less exercised artifact.
 
-If a run finds a defect and you fix it, add a row to formal/tools/mutations/SWEEP.tsv.
+If a run finds a defect and you fix it, add a patch that reintroduces it and a row to
+formal/tools/mutations/SWEEP.tsv.
 NEXT

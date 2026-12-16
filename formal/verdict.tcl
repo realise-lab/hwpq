@@ -86,7 +86,7 @@ proc hwpq_multiple_driven_gate {} {
     puts "    to see both drivers and the bit count. The usual cause is a vendor"
     puts "    RAM template with one always block per port; merging them into a"
     puts "    single process is sound wherever both ports share a clock."
-    puts "    See the multiply-driven RAM section of formal/docs/results.md."
+    puts "    See \"When a run fails\" in formal/docs/README.md."
     puts ""
     puts "    RESULT: FAIL"
     puts ""
@@ -178,7 +178,8 @@ proc hwpq_prove_stage {helpers} {
             }
         }
         if {!$hit} {
-            puts "FORMAL ERROR: helper '$want' names no assert in the model"
+            puts "FORMAL ERROR: helper '$want' matches no assert that is open, proven or refuted;"
+            puts "FORMAL ERROR: check the name, then the tool's status for that assert"
             exit 2
         }
     }

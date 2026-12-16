@@ -1,0 +1,13 @@
+diff --git a/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv b/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv
+index 5961acf..0c5fcad 100644
+--- a/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv
++++ b/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv
+@@ -580,7 +580,7 @@ module bram_tree_pipelined #(
+   // Gating on sift_done costs nothing: no command could be accepted inside that
+   // window anyway. The only thing lost is an early data-valid hint, and the
+   // six-port interface gives no way for a caller to consume one.
+-  assign o_read_ready  = !(queue_size == 0) && accept_ok && head_servable;
++  assign o_read_ready  = !(queue_size == 0) && root_done && head_servable;
+   assign o_data  = level_0;
+ 
+ endmodule

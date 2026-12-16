@@ -9,14 +9,9 @@ Everything that talks to a formal tool goes through thirteen procs in the
 
 `run.sh` selects one with `FORMAL_BACKEND=<name>`, looking in
 `FORMAL_BACKEND_DIR` (default `formal/backend/`). Left unset, it picks the first
-real tool that can run here, and **never** `stub` or `dryrun`: they prove
-nothing, so they run only when named. `regress.sh` refuses them outright. Two
-ship with the repo:
-
-| backend  | needs a licence | what it is                                        |
-|----------|-----------------|---------------------------------------------------|
-| `stub`   | no              | fakes the table; drives `formal/tools/smoke.sh`   |
-| `dryrun` | no              | prints the calls it would make, proves nothing    |
+real tool that can run here, and **never** `stub`: it proves nothing, so it runs
+only when named, and `regress.sh` refuses it. `stub` ships with the repo, needs no
+licence, fakes the property table, and drives `formal/tools/smoke.sh`.
 
 A backend for a real tool is **not** committed: `.gitignore` excludes everything
 in `formal/backend/` except the files above. That also means no git worktree
@@ -63,8 +58,8 @@ whose outputs the tool leaves free, including operators it black-boxes on its ow
 should disable automatic black-boxing at elaboration.
 
 Property names must be the full dotted path ending in the property's own name
-(`...u_spec.a_no_loss`). `verdict.tcl` matches expected counterexamples on the
-last dotted component, and `regress.sh` greps for `.<name>`; a backend that
+(`...u_spec.a_head_is_max`). `verdict.tcl` matches expected counterexamples on the
+last dotted component, and so does `regress.sh`; a backend that
 returns bare names makes every `cex:` row read NOT CAUGHT.
 
 ## The one rule that matters
@@ -94,7 +89,7 @@ The shell half defines three functions:
 
 `backend_launch` must invoke the tool so that it sources `formal/drive.tcl` with
 `HWPQ_CFG`, `FORMAL_BACKEND`, `HWPQ_OUTDIR`, and the variables `run.sh` exports
-(`FORMAL_BACKEND_DIR`, `HWPQ_SELFTEST`, `HWPQ_UNGATED`) visible in the
+(`FORMAL_BACKEND_DIR`, `HWPQ_SELFTEST`) visible in the
 environment. It must apply `$TIMEOUT` and propagate the tool's exit code.
 
 `backend::analyze` and `backend::elaborate` must not let a failure escape as a

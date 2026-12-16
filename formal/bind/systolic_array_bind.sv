@@ -12,7 +12,6 @@ bind systolic_array hwpq_spec #(
     .QUEUE_SIZE         (QUEUE_SIZE),
     .DATA_WIDTH         (DATA_WIDTH),
     .ENQ_ENA            (1'b1),
-    .HAS_BUSY           (1'b1),
     .MAX_SETTLE         (1),
     .CAPACITY           (QUEUE_SIZE - 2),
     .HAS_FULL           (1'b1)
