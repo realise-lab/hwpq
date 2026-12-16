@@ -6,6 +6,10 @@ module register_array_pipelined_tb;
   localparam int DATA_WIDTH = 16;
   localparam bit ENQ_ENA    = 1;
 
+  // One cycle to settle after a command.
+  `define TB_MAX_SETTLE 1
+  // Its one busy cycle drops both readies.
+  `define TB_UNREACHABLE (32'b1 << COV_ACC_SETTLING)
   `include "hwpq_tb_common.svh"
 
   register_array_pipelined #(
@@ -23,5 +27,4 @@ module register_array_pipelined_tb;
       .o_data(o_data)
   );
 
-  assign settled = o_write_ready || o_read_ready;
 endmodule

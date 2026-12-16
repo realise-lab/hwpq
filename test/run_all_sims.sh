@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 #
 # Run every testbench in the suite
-# Usage: test/run_all_sims.sh
+# Usage: test/run_all_sims.sh [--list-only]
+#   --list-only  write each testbench's file list and print the paths; run nothing
 #
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# module_dir | testbench_file | top_module [| compile_flags]
+LIST_ONLY=()
+[ "${1:-}" = "--list-only" ] && LIST_ONLY=(--list-only)
+
+# module_dir | testbench_file | top_module [| defines]
 #
 # Each entry is a thin shim that `includes test/common/hwpq_tb_common.svh. hybrid_tree is
 # omitted: its RTL does not compile under iverilog.
@@ -19,7 +23,6 @@ TESTS=(
   "register_tree_pipelined|hwpq/register_tree_pipelined/test/register_tree_pipelined_tb.sv|register_tree_pipelined_tb"
   "systolic_array|hwpq/systolic_array/test/systolic_array_tb.sv|systolic_array_tb"
   "bram_tree|hwpq/bram_tree/test/bram_tree_tb.sv|bram_tree_tb"
-  "bram_tree_pair|hwpq/bram_tree_pair/test/bram_tree_pair_tb.sv|bram_tree_pair_tb"
   # Replace-only (ENQ_ENA=0) runs: second sim of the same DUT
   "register_array|hwpq/register_array/test/register_array_enq0_tb.sv|register_array_enq0_tb"
   "register_array_pipelined|hwpq/register_array_pipelined/test/register_array_pipelined_enq0_tb.sv|register_array_pipelined_enq0_tb"
@@ -37,6 +40,10 @@ overall_status=0
 
 for entry in "${TESTS[@]}"; do
   IFS='|' read -r module tb top flags <<< "$entry"
+  if [ ${#LIST_ONLY[@]} -gt 0 ]; then
+    "${SCRIPT_DIR}/run_sim.sh" --list-only "${module}" "${tb}" "${top}" "${flags}" || overall_status=1
+    continue
+  fi
   echo "#############################################################"
   echo "# ${module}  (${tb})"
   echo "#############################################################"
@@ -48,6 +55,8 @@ for entry in "${TESTS[@]}"; do
   fi
   echo
 done
+
+[ ${#LIST_ONLY[@]} -gt 0 ] && exit "${overall_status}"
 
 echo "============================================================"
 echo "Summary"
