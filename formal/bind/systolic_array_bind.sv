@@ -1,7 +1,5 @@
-// Attaches hwpq_spec to systolic_array
-
-// Port-map explicitly rather than `.*`, and pass every parameter explicitly.
-
+// Attaches hwpq_spec to systolic_array.
+//
 // Both readies drop while IB[0] cannot vacate, and o_read_ready alone
 // drops for the cycle after an accepted read; a write is still accepted there.
 // MAX_SETTLE bounds how long a quiet DUT takes to make both readies exact; c_settle_tight and
@@ -27,9 +25,7 @@ bind systolic_array hwpq_spec #(
 );
 
 
-// Reset harness - the elaboration top for this module's proofs. The tool holds
-// the declared reset inactive after init; declaring i_init_RSTn keeps the DUT's
-// i_RSTn free for mid-operation resets.
+// Reset harness: the proof's top; i_init_RSTn is the init reset, so i_RSTn stays free.
 module hwpq_rst_systolic_array #(
     parameter int QUEUE_SIZE = 8,
     parameter int DATA_WIDTH = 3

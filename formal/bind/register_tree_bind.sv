@@ -1,7 +1,5 @@
-// Attaches hwpq_spec to register_tree
-
-// Port-map explicitly rather than `.*`, and pass every parameter explicitly.
-
+// Attaches hwpq_spec to register_tree.
+//
 // MAX_SETTLE is taken from the DUT's own timer localparams, so it tracks QUEUE_SIZE. A
 // replace-only build never climbs, so its bound is SINK_CYCLES.
 // HAS_FULL: !o_write_ready means full, not merely busy.
@@ -23,12 +21,7 @@ bind register_tree hwpq_spec #(
 );
 
 
-// Reset harness - the elaboration top for this module's proofs. The tool holds
-// the declared reset inactive after init; declaring i_init_RSTn keeps the DUT's
-// i_RSTn free for mid-operation resets. Lives in this file rather than its own
-// because bind/ is already the per-module formal glue. The bind above is
-// unaffected.
-
+// Reset harness: the proof's top; i_init_RSTn is the init reset, so i_RSTn stays free.
 module hwpq_rst_register_tree #(
     parameter int QUEUE_SIZE = 7,
     parameter int DATA_WIDTH = 3,

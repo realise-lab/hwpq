@@ -1,7 +1,5 @@
-// Attaches hwpq_spec to bram_tree
-
-// Port-map explicitly rather than `.*`, and pass every parameter explicitly.
-
+// Attaches hwpq_spec to bram_tree.
+//
 // HAS_FULL: !o_write_ready means full, not merely busy.
 // MAX_SETTLE is the longer of the reset fill (PAIRS cycles) and a walk (at most TREE_DEPTH
 // cycles, a level per cycle), from the DUT's own localparams.
@@ -23,9 +21,7 @@ bind bram_tree hwpq_spec #(
 );
 
 
-// Reset harness - the elaboration top for this module's proofs. The tool holds
-// the declared reset inactive after init; declaring i_init_RSTn keeps the DUT's
-// i_RSTn free for mid-operation resets.
+// Reset harness: the proof's top; i_init_RSTn is the init reset, so i_RSTn stays free.
 module hwpq_rst_bram_tree #(
     parameter int QUEUE_SIZE = 7,
     parameter int DATA_WIDTH = 2

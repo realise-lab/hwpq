@@ -1,4 +1,4 @@
-// Attaches hwpq_spec to @MODULE@
+// Attaches hwpq_spec to @MODULE@.
 //
 // Answer the three questions marked ANSWER before proving anything. Port-map
 // explicitly rather than `.*`, and pass every parameter explicitly: the
@@ -35,12 +35,8 @@ bind @MODULE@ hwpq_spec #(
 );
 
 
-// Reset harness: the elaboration top for this module's proofs. NOT optional.
-//
-// The tool holds the declared reset inactive after init; declaring
-// i_init_RSTn keeps the DUT's i_RSTn free for mid-operation resets. The bind
-// above is unaffected: it targets the module TYPE, so it still attaches to
-// u_dut, and property leaf names do not change.
+// Reset harness: the proof's top; i_init_RSTn is the init reset, so i_RSTn stays free.
+// Required. The bind above targets the module type, so it still attaches to u_dut.
 //
 // CHECK: c_reset_reasserted must be reachable. If it comes back unreachable,
 // this harness is missing or the reset expression is wrong.

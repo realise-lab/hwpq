@@ -1,9 +1,6 @@
-// Attaches hwpq_spec and hwpq_tree_aux to register_tree_pipelined
-
-// Port-map explicitly rather than `.*`, and pass every parameter explicitly.
-
-// MAX_SETTLE is taken from the DUT's own SETTLE_CYCLES localparam rather than
-// hardcoded, so it tracks QUEUE_SIZE automatically.
+// Attaches hwpq_spec and hwpq_tree_aux to register_tree_pipelined.
+//
+// MAX_SETTLE is the DUT's own SETTLE_CYCLES, so it tracks QUEUE_SIZE.
 // HAS_FULL: !o_write_ready means full, not merely busy.
 bind register_tree_pipelined hwpq_spec #(
     .QUEUE_SIZE (QUEUE_SIZE),
@@ -35,9 +32,7 @@ bind register_tree_pipelined hwpq_tree_aux #(
 );
 
 
-// Reset harness - the elaboration top for this module's proofs. The tool holds
-// the declared reset inactive after init; declaring i_init_RSTn keeps the DUT's
-// i_RSTn free for mid-operation resets.
+// Reset harness: the proof's top; i_init_RSTn is the init reset, so i_RSTn stays free.
 module hwpq_rst_register_tree_pipelined #(
     parameter int QUEUE_SIZE = 7,
     parameter int DATA_WIDTH = 3,
