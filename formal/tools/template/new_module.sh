@@ -5,9 +5,9 @@
 #   formal/tools/template/new_module.sh <module> [--aux] [--config <name>]
 #
 #   --aux            also create the white-box addendum and its bind
-#   --config <name>  name the tcl config something other than <module>, for a
-#                    second configuration of a module that already has one
-#                    (e.g. an ENQ_ENA=0 build: --config <module>_enq0)
+#   --config <name>  name the config something other than <module>, for a second
+#                    configuration of a module that already has one, such as an
+#                    ENQ_ENA=0 build: --config <module>_enq0
 #
 # Creates formal/bind/<module>_bind.sv and formal/config/<config>.cfg from
 # formal/tools/template/, substituting the module name. Never overwrites.
@@ -25,7 +25,7 @@ while [ $# -gt 0 ]; do
       shift
       [ $# -gt 0 ] && [ -n "$1" ] || { echo "--config needs a value" >&2; exit 2; }
       CONFIG="$1" ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^[^#]/p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown flag: $1" >&2; exit 2 ;;
     *)  [ -z "$MODULE" ] && MODULE="$1" || { echo "unexpected argument: $1" >&2; exit 2; } ;;
   esac
@@ -65,7 +65,7 @@ Next, in order:
      either file. A mismatch found there is much cheaper than a counterexample
      that turns out to be a spec premise.
 
-  2. Answer the four questions marked ANSWER in
+  2. Answer the three questions marked ANSWER in
      formal/bind/${MODULE}_bind.sv.
 
   3. Set the geometry in formal/config/${CONFIG}.cfg. Small: these proofs are
