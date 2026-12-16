@@ -2,22 +2,22 @@
 #
 # Sourced by formal/drive.tcl after the design is analyzed, elaborated, clocked
 # and reset. This file only knows how to prove, classify the result, and decide
-# pass/fail. Every tool-specific operation goes through the backend:: contract
+# pass/fail. Every tool-specific operation goes through the backend:: contract.
 #
 # CALLER CONTRACT:
-#   HWPQ_MODULE          module name, used in the verdict banner.        REQUIRED
+#   HWPQ_MODULE          module name, used in the verdict banner.        Required
 #   HWPQ_OUTDIR (env)    where run.sh wants artifacts; defaults to formal/
 #   HWPQ_ALLOW_BOUNDED   1 = accept bounded_proven asserts.            Default 0
-#   HWPQ_EXPECT_CEX      list of assert leaf-names that are SUPPOSED to fail.
-#                        A listed property that proves is a FAILURE; one that
-#                        produces a cex is a PASS.                     Default {}
+#   HWPQ_EXPECT_CEX      list of assert leaf-names expected to fail. A listed
+#                        property that proves fails the run; one that produces
+#                        a cex passes.                                 Default {}
 #   HWPQ_HELPERS         stages of assert leaf-names, proven in order and each then assumed
 #                        while the rest is proven.                    Default {}
 #
 # VERSION SENSITIVITY:
 #   Property-table filter syntax and status spellings shift between tool
 #   releases. That variation is the backend's problem, not this file's: every
-#   query here goes through backend::property_list, and a failure to QUERY is a
+#   query here goes through backend::property_list, and a failure to query is a
 #   hard error (exit 2), never "nothing found". If a query errors, the backend
 #   is the thing to fix.
 
@@ -44,7 +44,7 @@ proc hwpq_plist {type statuses} {
 # hwpq_leaf - the bare property name out of a full property path.
 #
 # Properties are reported as <task>::<module>.<inst>.<generate>.<name>, which is
-# DOT-separated. `file tail` splits on "/" and so returns the whole string
+# dot-separated. `file tail` splits on "/" and so returns the whole string
 # untouched, so an HWPQ_EXPECT_CEX entry could then never match anything.
 proc hwpq_leaf {p} {
     return [lindex [split $p .] end]
@@ -52,16 +52,9 @@ proc hwpq_leaf {p} {
 
 # hwpq_multiple_driven_gate - refuse to prove against a multiply-driven design.
 #
-# A variable driven from two `always` blocks is a lint nit in simulation: the
-# two write ports touch different addresses and the non-blocking assignments
-# land on different elements, so nothing is ever observed to go wrong. In formal
-# it means the TOOL resolves the drivers, and what it resolves to is not what
-# the design computes. Writes stop being reliably observable - a write to
-# address 0 need not be there on the next cycle - and every memory-dependent
-# property is then decided against contents the tool was free to invent.
-#
-# The gate runs BEFORE proving. A run against a resolved-driver model does not
-# produce a usable result.
+# The tool resolves a variable with two drivers itself, so a memory written from two `always`
+# blocks holds contents the tool chose, and every property that reads it is decided against
+# them. Runs before proving.
 proc hwpq_multiple_driven_gate {} {
     puts "\n=== multiple-driver check ======================================"
     if {[catch {set md [backend::design_info multiple_driven]} err]} {
@@ -126,7 +119,7 @@ proc hwpq_blackbox_gate {} {
 # could say why.
 #
 # The "ELABORATION FAILED:" line is what regress.sh keys an elaboration-failure
-# row on, in place of the tool's own diagnostic. It counts failed BUILD STEPS,
+# row on, in place of the tool's own diagnostic. It counts failed build steps,
 # not bad source sites: sites are the tool's to report and are not portably
 # countable, so a source-error count and a build-step count can legitimately
 # disagree.
@@ -212,14 +205,13 @@ proc hwpq_group {label items} {
 #   1  a real proof failure - unexpected cex, missing expected cex, a helper
 #      not proven, undetermined, unreachable cover, bounded-only with
 #      ALLOW_BOUNDED=0, an elaboration error, a multiply-driven design or
-#      black-boxed logic (all checked BEFORE proving)
+#      black-boxed logic (all checked before proving)
 #   2  the script itself could not run
 
 proc hwpq_prove_and_exit {} {
     global HWPQ_MODULE HWPQ_ALLOW_BOUNDED HWPQ_EXPECT_CEX HWPQ_HELPERS
 
-    # Model sanity BEFORE proof effort: a multiply-driven design cannot be
-    # proved against, only proved something about. Exits 1 on its own if dirty.
+    # Model gates before proving; each exits 1 on its own.
     hwpq_elab_gate
     hwpq_multiple_driven_gate
     hwpq_blackbox_gate
@@ -305,10 +297,8 @@ proc hwpq_prove_and_exit {} {
     }
 
     # artifacts
-    # run.sh passes the run's output directory, so the summary lands beside the
-    # log and the tool scratch for the same run rather than in a parallel naming
-    # scheme of its own. Falling back keeps a hand-invoked run working outside
-    # run.sh.
+    # The summary lands in the run's output directory, beside its log; formal/ when invoked
+    # outside run.sh.
     set outdir "formal"
     set sname  "${HWPQ_MODULE}_summary.txt"
     if {[info exists ::env(HWPQ_OUTDIR)] && $::env(HWPQ_OUTDIR) ne ""} {

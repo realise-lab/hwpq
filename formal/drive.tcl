@@ -1,15 +1,13 @@
 # formal/drive.tcl - read a .cfg, build the model, hand off to verdict.tcl.
 #
-# Run from the REPO ROOT; every path in a .cfg is repo-relative. formal/run.sh
-# sets the environment below and invokes this through the selected backend.
+# Run from the repo root; every path in a .cfg is repo-relative. formal/run.sh sets the
+# environment below and invokes this through the selected backend.
 #
-#   HWPQ_CFG            path to the config to run                     REQUIRED
-#   FORMAL_BACKEND      backend name                                  REQUIRED
+#   HWPQ_CFG            path to the config to run                     Required
+#   FORMAL_BACKEND      backend name                                  Required
 #   FORMAL_BACKEND_DIR  where <name>.tcl lives           Default formal/backend
 #   HWPQ_SELFTEST       1 = compile the deliberately-broken property  Default 0
-#
-# The mode plumbing lives here rather than in each config because it is
-# identical everywhere: the old per-module scripts repeated it fifteen times.
+#   HWPQ_OUTDIR         where verdict.tcl writes the summary          Default formal/
 
 proc hwpq_env {name default} {
     if {[info exists ::env($name)] && $::env($name) ne ""} { return $::env($name) }
@@ -102,7 +100,7 @@ if {[llength $cfg_sources] == 0} {
 }
 
 # ---- verdict settings -------------------------------------------------------
-# Loaded BEFORE the build so the elaboration gate is available between steps.
+# Loaded before the build so the elaboration gate is available between steps.
 set HWPQ_MODULE        $cfg(module)
 set HWPQ_ALLOW_BOUNDED $cfg(allow_bounded)
 set HWPQ_HELPERS       $cfg_helpers

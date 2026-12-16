@@ -18,9 +18,8 @@
 #
 # BACKEND
 #
-# Most formal tools should be compatible with this driver. FORMAL_BACKEND selects
-# one of formal/backend/<name>.sh; see formal/backend/README.md. 
-# The licence-free stub backend ships with the repo, so --all is runnable anywhere.
+# FORMAL_BACKEND selects formal/backend/<name>.sh; see formal/backend/README.md. Unset, the
+# first runnable real tool is used. The licence-free stub backend ships with the repo.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,10 +29,7 @@ cd "${REPO_ROOT}"
 SELFTEST=0
 MODULES=()
 
-# Wall-clock ceiling per configuration, seconds. A proof that has not finished by
-# now is not going to: these runs are dominated by finding cover witnesses, and a
-# cover whose witness is hundreds of cycles deep does not converge at all rather
-# than converging slowly. Override with --timeout <seconds>.
+# Wall-clock ceiling per configuration, in seconds; --timeout or HWPQ_TIMEOUT overrides it.
 TIMEOUT="${HWPQ_TIMEOUT:-1800}"
 
 while [ $# -gt 0 ]; do
@@ -79,7 +75,7 @@ pick_backend() {
 
 BACKEND="${FORMAL_BACKEND:-}"
 if [ -z "$BACKEND" ]; then
-  # Autodetect among REAL tools only. stub proves nothing, and picking it silently would turn
+  # Autodetect among real tools only. stub proves nothing, and picking it silently would turn
   # "no tool here" into a green run, so it runs only when named.
   for cand in $(backend_names | grep -vx 'stub'); do
     if pick_backend "$cand"; then BACKEND="$cand"; break; fi
@@ -120,10 +116,8 @@ for m in "${MODULES[@]}"; do
     overall=2; continue
   fi
 
-  # Everything a run generates lands in ONE directory: the tool's scratch, the
-  # console log, and the property summary. The suffix keeps the modes apart -
-  # before it existed a --selftest run overwrote the real run's log, so the
-  # artifact on disk belonged to whichever happened to run last.
+  # One directory per run and mode, for the tool's scratch, the console log and the property
+  # summary; the suffix keeps a self-test from overwriting the proof's log.
   sfx=""
   [ "$SELFTEST" -eq 1 ] && sfx="${sfx}_selftest"
   outdir="formal/fv_proj/${m}${sfx}"
@@ -138,9 +132,8 @@ for m in "${MODULES[@]}"; do
   echo "############################################################"
 
   # The scratch directory is per-run so parallel runs cannot clobber each
-  # other's state, and per-mode because the two configurations elaborate
-  # differently. Whatever cleanup that costs is the backend's business --
-  # stale-lock handling, for instance, is specific to the tool that left it.
+  # other's state, and per-mode because the two modes elaborate differently. Any cleanup,
+  # such as stale-lock handling, is the backend's business.
   backend_prepare "$outdir"
 
   # The backend owns the invocation, including the timeout: it is the only thing

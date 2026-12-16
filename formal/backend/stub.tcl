@@ -10,7 +10,7 @@
 #   STUB_BB            list returned by design_info blackbox          Default {}
 #   STUB_ELAB_ERRORS   integer returned by elab_errors                Default 0
 #
-# What this does NOT validate: the real filter syntax and status spellings,
+# What this does not validate: the real filter syntax and status spellings,
 # which vary by release and can only be confirmed against the tool.
 
 namespace eval backend {
