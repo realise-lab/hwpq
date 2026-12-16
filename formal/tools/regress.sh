@@ -107,7 +107,7 @@ fi
 # ---- backend ------------------------------------------------------------------
 case "${FORMAL_BACKEND:-}" in
   "")          echo "regress: FORMAL_BACKEND is not set: name a real tool's backend." >&2; exit 2 ;;
-  stub|dryrun) echo "regress: FORMAL_BACKEND=${FORMAL_BACKEND} proves nothing; refusing." >&2; exit 2 ;;
+  stub)        echo "regress: FORMAL_BACKEND=stub proves nothing; refusing." >&2; exit 2 ;;
 esac
 # A worktree holds no uncommitted backend, so every run reads this checkout's.
 export FORMAL_BACKEND_DIR="${FORMAL_BACKEND_DIR:-${REPO_ROOT}/formal/backend}"

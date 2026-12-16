@@ -20,7 +20,7 @@
 #
 # Most formal tools should be compatible with this driver. FORMAL_BACKEND selects
 # one of formal/backend/<name>.sh; see formal/backend/README.md. 
-# The licence-free stub and dryrun backends ship with the repo, so --all is runnable anywhere.
+# The licence-free stub backend ships with the repo, so --all is runnable anywhere.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -79,17 +79,15 @@ pick_backend() {
 
 BACKEND="${FORMAL_BACKEND:-}"
 if [ -z "$BACKEND" ]; then
-  # Autodetect among REAL tools only. stub and dryrun prove nothing, and picking
-  # one silently turns "no tool here" into a green run, which is how a self-test
-  # once passed against an empty property table. They run only when named.
-  for cand in $(backend_names | grep -vxE 'stub|dryrun'); do
+  # Autodetect among REAL tools only. stub proves nothing, and picking it silently would turn
+  # "no tool here" into a green run, so it runs only when named.
+  for cand in $(backend_names | grep -vx 'stub'); do
     if pick_backend "$cand"; then BACKEND="$cand"; break; fi
   done
   if [ -z "$BACKEND" ]; then
     echo "ERROR: no runnable formal tool backend in ${FORMAL_BACKEND_DIR}." >&2
-    echo "       Load the tool's environment first, or name a licence-free backend:" >&2
-    echo "       FORMAL_BACKEND=stub (plumbing) or FORMAL_BACKEND=dryrun (print the" >&2
-    echo "       build). Neither proves anything about the design." >&2
+    echo "       Load the tool's environment first, or name the licence-free backend:" >&2
+    echo "       FORMAL_BACKEND=stub, which proves nothing about the design." >&2
     exit 2
   fi
 else
@@ -105,8 +103,8 @@ else
   fi
 fi
 case "$BACKEND" in
-  stub|dryrun) echo "backend: ${BACKEND}   (licence-free: PROVES NOTHING about the design)" ;;
-  *)           echo "backend: ${BACKEND}" ;;
+  stub) echo "backend: ${BACKEND}   (licence-free: PROVES NOTHING about the design)" ;;
+  *)    echo "backend: ${BACKEND}" ;;
 esac
 
 # The modes travel to drive.tcl in the environment rather than on a command

@@ -42,9 +42,8 @@ formal/tools/smoke.sh                                          # harness check; 
 
 Flags: `--all`, `--selftest`, `--timeout <seconds>`.
 
-`stub` and `dryrun` ship so the harness can be exercised without a licence.
-Unset, `FORMAL_BACKEND` picks a real tool and never falls back to either;
-`regress.sh` refuses them outright.
+`stub` ships so the harness can be exercised without a licence. Unset,
+`FORMAL_BACKEND` picks a real tool and never falls back to it; `regress.sh` refuses it.
 
 A self-test passes only if `a_selftest_must_fail` is reported as a
 counterexample. A nonzero exit alone is not enough, since an elaboration error

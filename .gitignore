@@ -59,8 +59,6 @@ formal/backend/*
 !formal/backend/README.md
 !formal/backend/stub.tcl
 !formal/backend/stub.sh
-!formal/backend/dryrun.tcl
-!formal/backend/dryrun.sh
 # vendor_sim is the only simulator on the machine that runs the real proofs;
 # iverilog and verilator are not installed there, so running the shared
 # testbenches drops these in whatever directory vendor_sim was invoked from,

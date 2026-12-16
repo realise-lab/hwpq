@@ -9,14 +9,9 @@ Everything that talks to a formal tool goes through thirteen procs in the
 
 `run.sh` selects one with `FORMAL_BACKEND=<name>`, looking in
 `FORMAL_BACKEND_DIR` (default `formal/backend/`). Left unset, it picks the first
-real tool that can run here, and **never** `stub` or `dryrun`: they prove
-nothing, so they run only when named. `regress.sh` refuses them outright. Two
-ship with the repo:
-
-| backend  | needs a licence | what it is                                        |
-|----------|-----------------|---------------------------------------------------|
-| `stub`   | no              | fakes the table; drives `formal/tools/smoke.sh`   |
-| `dryrun` | no              | prints the calls it would make, proves nothing    |
+real tool that can run here, and **never** `stub`: it proves nothing, so it runs
+only when named, and `regress.sh` refuses it. `stub` ships with the repo, needs no
+licence, fakes the property table, and drives `formal/tools/smoke.sh`.
 
 A backend for a real tool is **not** committed: `.gitignore` excludes everything
 in `formal/backend/` except the files above. That also means no git worktree
