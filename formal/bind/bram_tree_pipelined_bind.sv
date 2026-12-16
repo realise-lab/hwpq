@@ -1,17 +1,14 @@
-// Attaches hwpq_spec and hwpq_bram_aux to bram_tree_pipelined.
+// Attaches hwpq_spec and hwpq_bram_tree_pipelined_aux to bram_tree_pipelined.
 //
 // Port-map and parameters are written out explicitly rather than with `.*`.
-//
-// HAS_BUSY=1: sift_done drops for the whole walk, so both readies can be low
-// together and the settle contract applies.
 //
 // HAS_FULL=0 with CAPACITY=QUEUE_SIZE. The module has no enqueue datapath, and
 // no command it accepts has fullness as a precondition, since a replace on a
 // populated queue is size-neutral. o_write_ready is sift_done, so it reports
 // quiescence and never capacity: !o_write_ready does not mean full. Capacity is
 // still QUEUE_SIZE, reached by evicting every placeholder, which keeps
-// a_occ_bounded meaningful. hwpq_bram_aux states what the port does mean
-// (a_wready_is_quiescence) and carries the two covers HAS_FULL=0 drops.
+// a_occ_bounded meaningful. hwpq_bram_tree_pipelined_aux states what the port does mean
+// (a_wready_is_quiescence).
 //
 // MAX_SETTLE is the longer of the reset fill (NODES_NEEDED+2 cycles) and a walk
 // (4*TREE_DEPTH+1 cycles), from the DUT's own localparams. Both are tight at QUEUE_SIZE 7.
@@ -19,16 +16,9 @@ bind bram_tree_pipelined hwpq_spec #(
     .QUEUE_SIZE (QUEUE_SIZE),
     .DATA_WIDTH (DATA_WIDTH),
     .ENQ_ENA    (1'b0),
-    .HAS_BUSY   (1'b1),
     .MAX_SETTLE ((NODES_NEEDED + 2 > 4 * TREE_DEPTH + 1) ? NODES_NEEDED + 2 : 4 * TREE_DEPTH + 1),
     .HAS_FULL   (1'b0),
-    .CAPACITY   (QUEUE_SIZE),
-`ifdef HWPQ_UNGATED
-    // run.sh --ungated: drop the workaround and reproduce the recorded defect.
-    .ASSUME_FILL_FIRST (1'b0)
-`else
-    .ASSUME_FILL_FIRST (1'b1)
-`endif
+    .CAPACITY   (QUEUE_SIZE)
 ) u_spec (
     .i_CLK        (i_CLK),
     .i_RSTn       (i_RSTn),
@@ -45,7 +35,7 @@ bind bram_tree_pipelined hwpq_spec #(
 // i_init_RSTn to tell the first reset from a later one, and that signal exists
 // only one level up. Everything from the design arrives by hierarchical
 // reference through these port connections.
-bind hwpq_rst_bram_tree_pipelined hwpq_bram_aux #(
+bind hwpq_rst_bram_tree_pipelined hwpq_bram_tree_pipelined_aux #(
     .QUEUE_SIZE   (QUEUE_SIZE),
     .DATA_WIDTH   (DATA_WIDTH),
     .TREE_DEPTH   (3),

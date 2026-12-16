@@ -178,7 +178,8 @@ proc hwpq_prove_stage {helpers} {
             }
         }
         if {!$hit} {
-            puts "FORMAL ERROR: helper '$want' names no assert in the model"
+            puts "FORMAL ERROR: helper '$want' matches no assert that is open, proven or refuted;"
+            puts "FORMAL ERROR: check the name, then the tool's status for that assert"
             exit 2
         }
     }

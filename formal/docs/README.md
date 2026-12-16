@@ -1,8 +1,8 @@
 # Formal verification suite for HWPQ
 
 One interface-only specification binds unchanged to every architecture in the
-library, so adding a design to the suite costs two short files. Nine
-architectures are proved across sixteen configurations.
+library, so adding a design to the suite costs two short files. Eight
+architectures are proved across fifteen configurations.
 
 This document is the manual: how to run the suite, what a module must do to be
 provable by it, and how to add one. What the suite found, and the justification
@@ -18,7 +18,7 @@ element is lost or duplicated. White-box addenda add per-module claims the
 interface cannot see.
 
 The hybrid is proved in two halves that share `spec/hybrid_tree_contract.sv`.
-`hybrid_tree_pair` proves its pair tree meets the contract, and
+`bram_tree_for_hybrid` proves the hybrid's tree meets the contract, and
 `hybrid_systolic_heap_standin` proves the hybrid over stand-in trees that assume it.
 Both run at the same tree size, so together they cover the whole design.
 
@@ -36,12 +36,11 @@ No tool is named in tracked files. `run.sh` sources
 FORMAL_BACKEND=<name> formal/run.sh register_array             # prove one config
 FORMAL_BACKEND=<name> formal/run.sh --selftest register_array  # expect "self-test PASSED"
 FORMAL_BACKEND=<name> formal/run.sh --all                      # every config
-FORMAL_BACKEND=<name> formal/run.sh --ungated register_array   # drop workaround assumptions
 FORMAL_BACKEND=stub   formal/run.sh --all                      # licence-free; proves nothing
 formal/tools/smoke.sh                                          # harness check; needs verilator
 ```
 
-Flags: `--all`, `--selftest`, `--ungated`, `--timeout <seconds>`.
+Flags: `--all`, `--selftest`, `--timeout <seconds>`.
 
 `stub` and `dryrun` ship so the harness can be exercised without a licence.
 Unset, `FORMAL_BACKEND` picks a real tool and never falls back to either;
@@ -52,7 +51,7 @@ counterexample. A nonzero exit alone is not enough, since an elaboration error
 also exits nonzero.
 
 Everything a run generates goes to
-`formal/fv_proj/<module>[_selftest][_ungated]/` and nowhere else.
+`formal/fv_proj/<module>[_selftest]/` and nowhere else.
 
 ## 3. Layout
 
@@ -110,16 +109,17 @@ Configuration is entirely through bind parameters:
 | Parameter | Meaning |
 |---|---|
 | `ENQ_ENA` | is the enqueue datapath present |
-| `HAS_BUSY` | do both readies drop mid-operation |
 | `HAS_FULL` | does `!o_write_ready` mean full, or only busy |
 | `CAPACITY` | how many elements the DUT actually holds |
 | `MAX_SETTLE` | worst-case cycles a quiet DUT takes to make both readies exact |
-| `ASSUME_FILL_FIRST` | assume a replace-only queue is filled before any read |
 
 Pass `MAX_SETTLE` from the DUT's own localparam where one exists, so it tracks
 `QUEUE_SIZE`. Where no such localparam exists the value is hand-derived and does
 not track geometry: re-derive it when the walk structure or `QUEUE_SIZE`
 changes.
+
+A replace-only build boots full of placeholders, so its reads stay closed until replaces
+have evicted them all; the spec asserts that, and read liveness starts once the fill is done.
 
 **Every assumption is a hole, and the cover set is the only detector.** An
 assumption that is too weak fails loudly; one that is too strong proves
@@ -132,7 +132,7 @@ everything vacuously with a fully green table.
    tool holds the declared reset inactive after init, so declaring a separate
    init reset keeps the DUT's `i_RSTn` free for mid-operation resets.
 2. Write `config/<module>.cfg`. Keys: `source`, `top`, `param`, `clock`,
-   `reset`, `module`, `allow_bounded`, `expect_cex`, `expect_cex_ungated`, and
+   `reset`, `module`, `allow_bounded`, `expect_cex`, `expect_cex_selftest`, and
    `helper` for a stage of white-box asserts to prove first and then assume;
    stages run in config order.
 3. Run `--selftest`, then the proof.

@@ -15,7 +15,6 @@ bind hybrid_systolic_heap hwpq_spec #(
     .QUEUE_SIZE         (`HWPQ_HYB_CAPACITY),
     .DATA_WIDTH         (bram_tree_pkg::DATA_WIDTH),
     .ENQ_ENA            (1'b1),
-    .HAS_BUSY           (1'b1),
     .MAX_SETTLE         (22),
     .CAPACITY           (`HWPQ_HYB_CAPACITY),
     .HAS_FULL           (1'b1)

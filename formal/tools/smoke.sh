@@ -6,7 +6,7 @@
 #
 # Four checks:
 #   1. lint:      the spec and bind elaborate together under Verilator
-#   2. polarity+: normal build: the plumbing property must NOT fire
+#   2. polarity+: normal build: no spec property may fire
 #   3. polarity-: HWPQ_SELFTEST build: the self-test property MUST fire
 #   4. verdict:   verdict.tcl parses, and its decisions return the right
 #                   exit codes for clean / cex / unreachable-cover /
@@ -74,13 +74,13 @@ build_and_run () {  # $1 = tag, $2... = extra verilator args
 }
 
 echo
-echo "=== 2. polarity+: the plumbing property must NOT fire ==="
+echo "=== 2. polarity+: no spec property may fire ==="
 if build_and_run good; then
   ok "normal build ran clean"
 else
   rc=$?
   if [ "$rc" -eq 99 ]; then bad "normal build did not compile"; sed 's/^/        /' "${WORK}/build_good.log" | tail -15
-  else bad "plumbing property fired on a correct DUT (exit $rc)"; sed 's/^/        /' "${WORK}/run_good.log" | tail -10; fi
+  else bad "a spec property fired on a correct DUT (exit $rc)"; sed 's/^/        /' "${WORK}/run_good.log" | tail -10; fi
 fi
 
 echo
