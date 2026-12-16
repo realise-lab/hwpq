@@ -76,9 +76,9 @@ proc hwpq_multiple_driven_gate {} {
     puts "    do NOT treat a counterexample from such a run as a design defect."
     puts ""
     puts "    Search the elaboration log above for the multiple-driver warnings"
-    puts "    to see both drivers and the bit count. The usual cause is a vendor"
-    puts "    RAM template with one always block per port; merging them into a"
-    puts "    single process is sound wherever both ports share a clock."
+    puts "    to see both drivers and the bit count. The usual cause is a RAM"
+    puts "    model with one always block per port: write each RAM array from one"
+    puts "    process outside SYNTHESIS, and split its ports only under it."
     puts "    See \"When a run fails\" in formal/docs/README.md."
     puts ""
     puts "    RESULT: FAIL"
@@ -273,9 +273,9 @@ proc hwpq_prove_and_exit {} {
 
     if {[llength $c_unreach] > 0} {
         puts ""
-        puts "    An unreachable cover means an assumption has strangled the"
-        puts "    design. Every 'proven' above it is vacuous. Fix the assume"
-        puts "    set FIRST - do not raise effort, and do not report this run."
+        puts "    An unreachable cover means an assumption over-constrains the"
+        puts "    design, so every 'proven' above it is vacuous. Fix the assumptions"
+        puts "    first; do not raise effort, and do not report this run."
     }
 
     set fail 0

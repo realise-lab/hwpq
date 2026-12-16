@@ -39,7 +39,7 @@ while [ $# -gt 0 ]; do
     --all)      for f in formal/config/*.cfg; do
                   MODULES+=("$(basename "$f" .cfg)")
                 done ;;
-    -h|--help)  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)  sed -n '2,/^[^#]/p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*)         echo "unknown option: $1" >&2; exit 2 ;;
     *)          MODULES+=("$1") ;;
   esac
