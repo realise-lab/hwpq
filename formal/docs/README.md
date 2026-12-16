@@ -1,8 +1,8 @@
 # Formal verification suite for HWPQ
 
 One interface-only specification binds unchanged to every architecture in the
-library, so adding a design to the suite costs two short files. Nine
-architectures are proved across sixteen configurations.
+library, so adding a design to the suite costs two short files. Eight
+architectures are proved across fifteen configurations.
 
 This document is the manual: how to run the suite, what a module must do to be
 provable by it, and how to add one. What the suite found, and the justification
@@ -18,7 +18,7 @@ element is lost or duplicated. White-box addenda add per-module claims the
 interface cannot see.
 
 The hybrid is proved in two halves that share `spec/hybrid_tree_contract.sv`.
-`hybrid_tree_pair` proves its pair tree meets the contract, and
+`bram_tree_for_hybrid` proves the hybrid's tree meets the contract, and
 `hybrid_systolic_heap_standin` proves the hybrid over stand-in trees that assume it.
 Both run at the same tree size, so together they cover the whole design.
 

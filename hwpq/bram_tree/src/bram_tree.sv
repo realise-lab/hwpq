@@ -1,20 +1,23 @@
 /*******************************************************************************
   Module Name: bram_tree
-  Description: A priority queue implementation using a binary max-heap structure
-               stored in block RAM (BRAM). Supports enqueue, dequeue, and replace
-               operations.
+  Description: A binary max-heap priority queue in block RAM that stores each
+               pair of sibling nodes in one memory word, so a walk reads and
+               writes one pair per level and moves a level per cycle. The root
+               is a register, and the root's two children are mirrored in
+               registers so a command decides its first level at once.
   Parameters: QUEUE_SIZE - Maximum number of elements in the priority queue
               DATA_WIDTH - Bit width of data elements
   Inputs: i_CLK - System clock
           i_RSTn - Active-low reset signal
-          i_wrt - Write/insert command (enqueue operation)
-          i_read - Read/pop command (dequeue operation)
-          i_data - Input data to be enqueued
+          i_wrt - Write/insert command (enqueue/replace operation)
+          i_read - Read/pop command (dequeue/replace operation)
+          i_data - Input data to be enqueued (or used for replace)
   Outputs: o_write_ready - High when the queue has room to accept a write
            o_read_ready - High when the queue holds data available to read
            o_data - Output data from the highest priority element
-  Constraints: QUEUE_SIZE must be 2^k - 1, the full-tree node count.
+  Constraints: QUEUE_SIZE must be 2^k - 1 with k >= 2, the full-tree node count.
                '0 and all-ones are reserved payloads, never legal on i_data.
+               Both readies stay low through the reset fill, one cycle per pair.
 *******************************************************************************/
 
 module bram_tree #(
@@ -24,577 +27,318 @@ module bram_tree #(
     input  logic                  i_CLK,
     input  logic                  i_RSTn,
     // Inputs
-    input  logic                  i_wrt,    // Write/insert command
-    input  logic                  i_read,   // Read/pop command
-    input  logic [DATA_WIDTH-1:0] i_data,   // Input data
+    input  logic                  i_wrt,
+    input  logic                  i_read,
+    input  logic [DATA_WIDTH-1:0] i_data,
     // Outputs
-    output logic                  o_write_ready,   // High if the heap can accept a write
-    output logic                  o_read_ready,  // High if the heap has data to read
-    output logic [DATA_WIDTH-1:0] o_data   // Output data (Root node)
+    output logic                  o_write_ready,
+    output logic                  o_read_ready,
+    output logic [DATA_WIDTH-1:0] o_data
 );
 
   localparam integer TREE_DEPTH    = $clog2(QUEUE_SIZE + 1);
   localparam integer NODES_NEEDED  = (1 << TREE_DEPTH) - 1;
   localparam integer ADDRESS_WIDTH = $clog2(NODES_NEEDED);
+  localparam integer COUNT_WIDTH   = $clog2(QUEUE_SIZE + 1);
+  // Pair p holds nodes 2p+1 and 2p+2, the children of node p.
+  localparam integer PAIRS         = (NODES_NEEDED - 1) / 2;
+  localparam integer PAIR_W        = (PAIRS > 1) ? $clog2(PAIRS) : 1;
+  localparam integer LAST_PARENT   = (NODES_NEEDED - 3) / 2;
+  localparam logic [DATA_WIDTH-1:0] EMPTY_VAL = '0;
 
+  // capacity: free slots in the node's subtree, the node itself included.
   typedef struct packed {
-    logic active;
-    logic [DATA_WIDTH-1:0] value;
+    logic                     active;
+    logic [DATA_WIDTH-1:0]    value;
     logic [ADDRESS_WIDTH-1:0] capacity;
-  } bram_tree_mem_t;
+  } node_t;
 
   typedef struct packed {
-    logic [DATA_WIDTH-1:0] value;
+    node_t l;
+    node_t r;
+  } pair_t;
+
+  // A walk's carried value and the node it is deciding below.
+  typedef struct packed {
+    logic [DATA_WIDTH-1:0]    value;
     logic [ADDRESS_WIDTH-1:0] position;
     logic [ADDRESS_WIDTH-1:0] capacity;
-  } bram_tree_curr_t;
+  } curr_t;
 
-  typedef enum logic [3:0] {
-    IDLE                    = 4'd0,
-    // Enqueue
-    ENQUEUE_READ_CHILD      = 4'd1,
-    ENQUEUE_COMPARE_CHILD   = 4'd2,
-    // Dequeue
-    DEQUEUE_COMPARE_ROOT    = 4'd3,
-    DEQUEUE_READ_CHILD      = 4'd4,
-    DEQUEUE_COMPARE_CHILD   = 4'd5,
-    // Replace
-    REPLACE_COMPARE_ROOT    = 4'd6,
-    REPLACE_READ_CHILD      = 4'd7,
-    REPLACE_COMPARE_CHILD   = 4'd8
+  // INSERT carries a value down from node curr.position, whose children pair is being read.
+  // SIFT refills the hole at curr.position, whose children pair is being read, with a value from
+  // below; a replace carries its new value down, a dequeue carries nothing and frees the last hole.
+  typedef enum logic [1:0] {
+    IDLE   = 2'd0,
+    INSERT = 2'd1,
+    SIFT   = 2'd2
   } state_t;
 
+  // Struct builders in place of assignment patterns, which iverilog does not parse.
+  function automatic node_t mem_node(input logic a, input logic [DATA_WIDTH-1:0] v,
+                                     input logic [ADDRESS_WIDTH-1:0] c);
+    mem_node.active = a; mem_node.value = v; mem_node.capacity = c;
+  endfunction
+
+  // Capacity of an empty subtree rooted at node idx.
+  function automatic logic [ADDRESS_WIDTH-1:0] node_cap(input logic [ADDRESS_WIDTH-1:0] idx);
+    node_cap = ADDRESS_WIDTH'(NODES_NEEDED);
+    for (int l = 1; l < TREE_DEPTH; l++)
+      if (idx >= ADDRESS_WIDTH'((1 << l) - 1)) node_cap = ADDRESS_WIDTH'(NODES_NEEDED >> l);
+  endfunction
+
+  function automatic curr_t curr_node(input logic [DATA_WIDTH-1:0] v,
+                                      input logic [ADDRESS_WIDTH-1:0] p,
+                                      input logic [ADDRESS_WIDTH-1:0] c);
+    curr_node.value = v; curr_node.position = p; curr_node.capacity = c;
+  endfunction
+
   state_t state, next_state;
-  bram_tree_curr_t curr, next;
-  bram_tree_mem_t  top_level, next_top_level;
-  logic [ADDRESS_WIDTH:0] child_idx_left, child_idx_right;
-  integer queue_size, next_queue_size;
-  logic empty;
+  curr_t  curr, next;
+  node_t  top_level, next_top_level;
+  logic [COUNT_WIDTH-1:0] queue_size, next_queue_size;
+  logic   full, empty;
+  logic   deq, next_deq;
+  // The pair holding a SIFT's hole, written once the hole is refilled.
+  pair_t  par, next_par;
 
-  logic children_out_of_range;
-  logic both_children_inactive;
-  logic fsm_idle;
+  // The RAM has no reset port: after every reset the fill writes each pair empty, one per cycle.
+  logic              filling;
+  logic [PAIR_W-1:0] fill_pair;
 
-  // The BRAM has no reset port; the fill sequencer runs after every reset to
-  // explicitly write the initial values to all nodes.
-  logic                            filling;
-  logic [ADDRESS_WIDTH-1:0]        fill_cnt;
-  logic [$clog2(TREE_DEPTH+1)-1:0] fill_level;
-  logic [ADDRESS_WIDTH+1:0]        fill_bound;
-  logic [ADDRESS_WIDTH-1:0]        fill_cap;
+  // Memory signals
+  logic              we;
+  logic [PAIR_W-1:0] wr_addr, rd_addr;
+  pair_t             din, dout;
+  // Pair 0 (the root's children) mirrored in registers. Every write to pair 0 must update the copy.
+  pair_t             child;
 
-  // fill_cap halves per fill_level, so each depth's nodes get that subtree's capacity.
-  assign fill_cap = ADDRESS_WIDTH'(((NODES_NEEDED + 1) >> fill_level) - 1);
+  localparam integer PAIR_BITS = $bits(pair_t);
+  logic [PAIR_BITS-1:0] ram_dout;
+  assign dout = pair_t'(ram_dout);
 
-
-  // BRAM signals
-  logic [ADDRESS_WIDTH-1:0] addr_a;
-  logic [ADDRESS_WIDTH-1:0] addr_b;
-  bram_tree_mem_t     din_a;
-  bram_tree_mem_t     din_b;
-  logic                     we_a;
-  logic                     we_b;
-  bram_tree_mem_t     dout_a;
-  bram_tree_mem_t     dout_b;
-
-  // RAM struct<->vector conversions stay explicit (not an implicit port coercion),
-  // because simulators disagree on implicit struct-to-vector port connections.
-
-  localparam integer MEM_WIDTH = $bits(bram_tree_mem_t);
-
-  logic [MEM_WIDTH-1:0] ram_din_a, ram_din_b, ram_dout_a, ram_dout_b;
-
-  assign ram_din_a = din_a;
-  assign ram_din_b = din_b;
-  assign dout_a    = bram_tree_mem_t'(ram_dout_a);
-  assign dout_b    = bram_tree_mem_t'(ram_dout_b);
-
-  rams_tdp_rf_rf #(
-      .WIDTH    (MEM_WIDTH),
-      .DEPTH    (NODES_NEEDED),
-      .CAP_WIDTH(ADDRESS_WIDTH)
+  bram_tree_ram #(
+      .WIDTH (PAIR_BITS),
+      .DEPTH (PAIRS),
+      .ADDR_W(PAIR_W)
   ) bram_inst (
-    .clka (i_CLK), .ena(1'b1), .wea(we_a), .addra(addr_a), .dia(ram_din_a), .doa(ram_dout_a),
-    .clkb (i_CLK), .enb(1'b1), .web(we_b), .addrb(addr_b), .dib(ram_din_b), .dob(ram_dout_b)
+      .clk(i_CLK), .we(we), .wr_addr(wr_addr), .din(PAIR_BITS'(din)), .rd_addr(rd_addr),
+      .dout(ram_dout)
   );
+
+  always_ff @(posedge i_CLK or negedge i_RSTn) begin : fill_seq
+    if (!i_RSTn) begin
+      filling   <= 1'b1;
+      fill_pair <= '0;
+    end else if (filling) begin
+      if (fill_pair == PAIR_W'(PAIRS - 1)) filling <= 1'b0;
+      else                                 fill_pair <= fill_pair + 1'b1;
+    end
+  end
+
+  always_ff @(posedge i_CLK or negedge i_RSTn) begin
+    if (!i_RSTn) begin
+      child            <= '0;
+      child.l.capacity <= node_cap(1);
+      child.r.capacity <= node_cap(2);
+    end else if (we && wr_addr == '0) begin
+      child <= din;
+    end
+  end
 
   always_ff @(posedge i_CLK or negedge i_RSTn) begin : fsm_seq
     if (!i_RSTn) begin
       state      <= IDLE;
-      queue_size <= 0;
+      queue_size <= '0;
       curr       <= '0;
-      top_level.active   <= 1'b0;
-      top_level.value    <= '0;
-      top_level.capacity <= QUEUE_SIZE;
+      deq        <= 1'b0;
+      par        <= '0;
+      top_level  <= mem_node(1'b0, EMPTY_VAL, ADDRESS_WIDTH'(QUEUE_SIZE));
     end else begin
       state      <= next_state;
       queue_size <= next_queue_size;
       curr       <= next;
+      deq        <= next_deq;
+      par        <= next_par;
       top_level  <= next_top_level;
     end
   end
 
-  // Reset fill sequencer
-  always_ff @(posedge i_CLK or negedge i_RSTn) begin : fill_seq
-    if (!i_RSTn) begin
-      filling    <= 1'b1;
-      fill_cnt   <= '0;
-      fill_level <= '0;
-      fill_bound <= 'd1;
-    end else if (filling) begin
-      if (fill_cnt == ADDRESS_WIDTH'(NODES_NEEDED - 1)) begin
-        filling <= 1'b0;
-      end else begin
-        fill_cnt <= fill_cnt + 1'b1;
-        if ((fill_cnt + 1'b1) == fill_bound[ADDRESS_WIDTH-1:0]) begin
-          fill_level <= fill_level + 1'b1;
-          fill_bound <= (fill_bound << 1) + 'd1;
-        end
-      end
+  // One level of each walk, shared by IDLE (pair 0 from the copy) and the walk states (from memory).
+  pair_t                 lvl;      // children of the node being decided
+  logic [ADDRESS_WIDTH-1:0] at;    // that node
+  logic [DATA_WIDTH-1:0] carry;
+  logic                  sift_deq;
+  // insert: place the carry in a free child, or keep the larger of carry and child and go down
+  pair_t                 ins_pair;
+  logic                  ins_done, ins_left;
+  logic [DATA_WIDTH-1:0] ins_carry;
+  // sift: stop with the carry, or promote the larger child into the hole and go down
+  logic                  sift_stop, sift_left;
+  node_t                 sift_z;
+  logic [ADDRESS_WIDTH-1:0] at_l, at_r;
+
+  // Each input is assigned once per evaluation: the FSM reads the step's results.
+  always_comb begin
+    if (state == IDLE) begin
+      lvl      = child;
+      at       = '0;
+      sift_deq = !i_wrt;
+      if (!i_read)     carry = (i_data > top_level.value) ? top_level.value : i_data;
+      else if (i_wrt)  carry = i_data;
+      else             carry = EMPTY_VAL;
+    end else begin
+      lvl      = dout;
+      at       = curr.position;
+      sift_deq = deq;
+      carry    = curr.value;
     end
   end
 
-  always @* begin : fsm_comb
+  always_comb begin
+    at_l = ADDRESS_WIDTH'(2 * at + 1);
+    at_r = ADDRESS_WIDTH'(2 * at + 2);
+
+    ins_pair  = lvl;
+    ins_done  = 1'b0;
+    ins_left  = 1'b0;
+    ins_carry = carry;
+    if (!lvl.l.active && lvl.l.capacity > 0) begin
+      ins_pair.l = mem_node(1, carry, lvl.l.capacity - 1);
+      ins_done   = 1'b1;
+    end else if (!lvl.r.active && lvl.r.capacity > 0) begin
+      ins_pair.r = mem_node(1, carry, lvl.r.capacity - 1);
+      ins_done   = 1'b1;
+    end else if (lvl.l.active && lvl.l.capacity > 0 && carry <= lvl.l.value) begin
+      ins_pair.l = mem_node(1, lvl.l.value, lvl.l.capacity - 1);
+      ins_left   = 1'b1;
+    end else if (lvl.r.active && lvl.r.capacity > 0 && carry <= lvl.r.value) begin
+      ins_pair.r = mem_node(1, lvl.r.value, lvl.r.capacity - 1);
+    end else if (lvl.l.active && lvl.l.capacity > 0
+                 && (lvl.l.value <= lvl.r.value || lvl.r.capacity == 0)) begin
+      ins_pair.l = mem_node(1, carry, lvl.l.capacity - 1);
+      ins_left   = 1'b1;
+      ins_carry  = lvl.l.value;
+    end else begin
+      ins_pair.r = mem_node(1, carry, lvl.r.capacity - 1);
+      ins_carry  = lvl.r.value;
+    end
+
+    sift_left = lvl.l.active && (!lvl.r.active || lvl.l.value >= lvl.r.value);
+    sift_z    = sift_left ? lvl.l : lvl.r;
+    sift_stop = !(lvl.l.active || lvl.r.active) || at > ADDRESS_WIDTH'(LAST_PARENT)
+                || (!sift_deq && carry >= lvl.l.value && carry >= lvl.r.value);
+  end
+
+  always_comb begin : fsm_comb
     next_state      = state;
     next_queue_size = queue_size;
     next            = curr;
-    addr_a = '0;
-    addr_b = '0;
-    din_a  = '0;
-    din_b  = '0;
-    we_a   = 1'b0;
-    we_b   = 1'b0;
-    next_top_level = top_level;
-
-    child_idx_left  = curr.position * 2 + 1;
-    child_idx_right = curr.position * 2 + 2;
-
-    children_out_of_range  = (child_idx_left > QUEUE_SIZE) || (child_idx_right > QUEUE_SIZE);
-    both_children_inactive = !dout_a.active && !dout_b.active;
+    next_deq        = deq;
+    next_par        = par;
+    next_top_level  = top_level;
+    we      = 1'b0;
+    wr_addr = '0;
+    din     = '0;
+    rd_addr = '0;
 
     if (filling) begin
-      // During the filling phase, the FSM is parked in IDLE and the BRAM is being written with initial values
-      next_state     = IDLE;
-      addr_a         = fill_cnt;
-      we_a           = 1'b1;
-      din_a.active   = 1'b0;
-      din_a.value    = '0;
-      din_a.capacity = fill_cap;
-      we_b           = 1'b0;
+      // The FSM stays parked in IDLE while the fill writes both nodes of each pair empty.
+      next_state = IDLE;
+      we         = 1'b1;
+      wr_addr    = fill_pair;
+      din.l      = mem_node(1'b0, EMPTY_VAL, node_cap(ADDRESS_WIDTH'(2 * fill_pair + 1)));
+      din.r      = din.l;
     end else begin
     case (state)
       IDLE: begin
-        if (i_wrt && !i_read && (queue_size != QUEUE_SIZE)) begin // --- ENQUEUE ---
-          if (queue_size == 0) begin
-            next_top_level.active   = 1'b1;
-            next_top_level.value    = i_data;
-            next_top_level.capacity = QUEUE_SIZE - 1;
-            next_state = IDLE;
+        if (i_wrt && !i_read && !full) begin // --- ENQUEUE ---
+          next_queue_size = queue_size + 1'b1;
+          if (empty) begin
+            next_top_level = mem_node(1, i_data, ADDRESS_WIDTH'(QUEUE_SIZE - 1));
           end else begin
-            if(i_data > top_level.value) begin
-              next_top_level.active   = 1'b1;
-              next_top_level.value    = i_data;
-              next_top_level.capacity = top_level.capacity - 1;
-
-              next.value    = top_level.value;
-              next.position = '0;
-              next.capacity = top_level.capacity - 1;
-            end else begin
-              next_top_level.active   = 1'b1;
-              next_top_level.value    = top_level.value;
-              next_top_level.capacity = top_level.capacity - 1;
-
-              next.value    = i_data;
-              next.position = 0;
-              next.capacity = top_level.capacity - 1;
+            // The larger of top and new value stays on top; the other walks down.
+            next_top_level = mem_node(1, (i_data > top_level.value) ? i_data : top_level.value,
+                                      top_level.capacity - 1);
+            we      = 1'b1;
+            wr_addr = '0;
+            din     = ins_pair;
+            if (!ins_done) begin
+              next       = curr_node(ins_carry, ins_left ? at_l : at_r, '0);
+              rd_addr    = PAIR_W'(ins_left ? at_l : at_r);
+              next_state = INSERT;
             end
-            addr_a = 1;
-            addr_b = 2;
-            next_state = ENQUEUE_COMPARE_CHILD;
           end
-          next_queue_size = queue_size + 1;
-        end else if (!i_wrt && i_read && (queue_size != 0)) begin // --- DEQUEUE ---
-          next_top_level.active   = 1'b0;
-          next_top_level.value    = '0;
-          next_top_level.capacity = top_level.capacity + 1;
-
-          next.value    = '0;
-          next.position = 0;
-          next.capacity = top_level.capacity + 1;
-
-          addr_a = 1;
-          addr_b = 2;
-          next_queue_size = queue_size - 1;
-          next_state = DEQUEUE_COMPARE_ROOT;
+        end else if (!i_wrt && i_read && !empty) begin // --- DEQUEUE ---
+          next_queue_size = queue_size - 1'b1;
+          if (!(child.l.active || child.r.active)) begin
+            next_top_level = mem_node(0, EMPTY_VAL, ADDRESS_WIDTH'(QUEUE_SIZE));
+          end else begin
+            next_top_level = mem_node(1, sift_z.value, top_level.capacity + 1);
+            next     = curr_node(EMPTY_VAL, sift_left ? at_l : at_r, sift_z.capacity + 1);
+            next_deq = 1'b1;
+            next_par = child;
+            rd_addr  = PAIR_W'(sift_left ? at_l : at_r);
+            next_state = SIFT;
+          end
         end else if (i_wrt && i_read) begin // --- REPLACE ---
-          next.value    = i_data;
-          next.position = 0;
           // A replace on an empty queue inserts: capacity drops to QUEUE_SIZE-1.
-          next.capacity = (empty) ? ADDRESS_WIDTH'(QUEUE_SIZE - 1) : top_level.capacity;
-
-          if (queue_size == 0) begin
-            next_top_level.active   = 1'b1;
-            next_top_level.value    = i_data;
-            next_top_level.capacity = ADDRESS_WIDTH'(QUEUE_SIZE - 1);
-            next_state = IDLE;
+          next_queue_size = empty ? queue_size + 1'b1 : queue_size;
+          if (empty) begin
+            next_top_level = mem_node(1, i_data, ADDRESS_WIDTH'(QUEUE_SIZE - 1));
+          end else if (sift_stop) begin
+            next_top_level = mem_node(1, i_data, top_level.capacity);
           end else begin
-            next_top_level.active   = 1'b0;
-            next_top_level.value    = '0;
-            next_top_level.capacity = top_level.capacity;
-            next_state = REPLACE_COMPARE_ROOT;
+            next_top_level = mem_node(1, sift_z.value, top_level.capacity);
+            next     = curr_node(i_data, sift_left ? at_l : at_r, sift_z.capacity);
+            next_deq = 1'b0;
+            next_par = child;
+            rd_addr  = PAIR_W'(sift_left ? at_l : at_r);
+            next_state = SIFT;
           end
-          addr_a = 1;
-          addr_b = 2;
-          next_queue_size = (empty) ? queue_size + 1 : queue_size;
         end
       end
 
-      ENQUEUE_READ_CHILD: begin
-        //read child_idx_left and child_idx_right
-        addr_a = child_idx_left;
-        addr_b = child_idx_right;
-        next_state = ENQUEUE_COMPARE_CHILD;
-      end
-
-      ENQUEUE_COMPARE_CHILD: begin
-        //if inactive we write into it, if active we check, if greater than we swap, if less than we traverse down the cheaper route
-        if (!dout_a.active && (dout_a.capacity > 0)) begin
-          //Write into left
-          addr_a = child_idx_left;
-          we_a   = 1;
-          din_a.active   = 1'b1;
-          din_a.value    = curr.value;
-          din_a.capacity = dout_a.capacity - 1;
-          next_state = IDLE;
-        end else if (!dout_b.active && (dout_b.capacity > 0)) begin
-          //Write into right
-          addr_b = child_idx_right;
-          we_b   = 1;
-          din_b.active   = 1'b1;
-          din_b.value    = curr.value;
-          din_b.capacity = dout_b.capacity - 1;
-          next_state = IDLE;
-        end else if (dout_a.active && (dout_a.capacity > 0) && (curr.value <= dout_a.value)) begin
-          // Check children of left next
-          addr_a = child_idx_left;
-          we_a   = 1;
-          din_a.active   = 1'b1;
-          din_a.value    = dout_a.value;
-          din_a.capacity = dout_a.capacity - 1;
-
-          next.value    = curr.value;
-          next.position = child_idx_left;
-          next.capacity = dout_a.capacity - 1;
-          next_state = ENQUEUE_READ_CHILD;
-        end else if (dout_b.active && (dout_b.capacity > 0) && (curr.value <= dout_b.value)) begin
-          // Check children of right next
-          addr_b = child_idx_right;
-          we_b   = 1;
-          din_b.active   = 1'b1;
-          din_b.value    = dout_b.value;
-          din_b.capacity = dout_b.capacity - 1;
-
-          next.value    = curr.value;
-          next.position = child_idx_right;
-          next.capacity = dout_b.capacity - 1;
-          next_state = ENQUEUE_READ_CHILD;
-        end else if (dout_a.active && (dout_a.capacity > 0) && (curr.value > dout_a.value) && ((dout_a.value <= dout_b.value) || (dout_b.capacity == 0))) begin
-          //swap Left and Curr, check children of right
-          addr_a = child_idx_left;
-          we_a   = 1;
-          din_a.active   = 1'b1;
-          din_a.value    = curr.value;
-          din_a.capacity = dout_a.capacity - 1;
-
-          next.value    = dout_a.value;
-          next.position = child_idx_left;
-          next.capacity = dout_a.capacity - 1;
-          next_state = ENQUEUE_READ_CHILD;
-        end else if (dout_b.active && (dout_b.capacity > 0) && (curr.value > dout_b.value) && ((dout_a.value > dout_b.value) || (dout_a.capacity == 0))) begin
-          //swap Right and Curr, check children of left
-          addr_b = child_idx_right;
-          we_b   = 1;
-          din_b.active   = 1'b1;
-          din_b.value    = curr.value;
-          din_b.capacity = dout_b.capacity - 1;
-
-          next.value    = dout_b.value;
-          next.position = child_idx_right;
-          next.capacity = dout_b.capacity - 1;
-          next_state = ENQUEUE_READ_CHILD;
-        end
-      end
-
-      DEQUEUE_COMPARE_ROOT: begin
-        //if both nodes are inactive or we are past the end, this is root: reset next max out
-        if (both_children_inactive || children_out_of_range) begin
-          next_top_level.active   = 1'b0;
-          next_top_level.value    = '0;
-          next_top_level.capacity = QUEUE_SIZE;
+      INSERT: begin
+        we      = 1'b1;
+        wr_addr = PAIR_W'(at);
+        din     = ins_pair;
+        if (ins_done) begin
           next_state = IDLE;
         end else begin
-          // if only one is inactive we pull that value
-          if (dout_a.active && !dout_b.active) begin
-            addr_b = child_idx_left;
-            we_b = 1;
-            din_b.active   = 1'b0;
-            din_b.value    = '0;
-            din_b.capacity = dout_a.capacity + 1;
-
-            next.value    = curr.value;
-            next.position = child_idx_left;
-            next.capacity = dout_a.capacity + 1;
-
-            next_top_level.active   = 1'b1;
-            next_top_level.value    = dout_a.value;
-            next_top_level.capacity = curr.capacity;
-          end else if (dout_b.active && !dout_a.active) begin
-            addr_a = child_idx_right;
-            we_a = 1;
-            din_a.active   = 1'b0;
-            din_a.value    = '0;
-            din_a.capacity = dout_b.capacity + 1;
-
-            next.value    = curr.value;
-            next.position = child_idx_right;
-            next.capacity = dout_b.capacity + 1;
-
-            next_top_level.active   = 1'b1;
-            next_top_level.value    = dout_b.value;
-            next_top_level.capacity = curr.capacity;
-          end else if (dout_a.active && dout_b.active) begin
-            if (dout_a.value >= dout_b.value) begin
-              addr_b = child_idx_left;
-              we_b = 1;
-              din_b.active   = 1'b0;
-              din_b.value    = '0;
-              din_b.capacity = dout_a.capacity + 1;
-
-              next.value    = curr.value;
-              next.position = child_idx_left;
-              next.capacity = dout_a.capacity + 1;
-
-              next_top_level.active   = 1'b1;
-              next_top_level.value    = dout_a.value;
-              next_top_level.capacity = curr.capacity;
-            end else begin
-              addr_a = child_idx_right;
-              we_a = 1;
-              din_a.active   = 1'b0;
-              din_a.value    = '0;
-              din_a.capacity = dout_b.capacity + 1;
-
-              next.value    = curr.value;
-              next.position = child_idx_right;
-              next.capacity = dout_b.capacity + 1;
-
-              next_top_level.active   = 1'b1;
-              next_top_level.value    = dout_b.value;
-              next_top_level.capacity = curr.capacity;
-            end
-          end
-          next_state = DEQUEUE_READ_CHILD;
+          next    = curr_node(ins_carry, ins_left ? at_l : at_r, '0);
+          rd_addr = PAIR_W'(ins_left ? at_l : at_r);
         end
       end
 
-      DEQUEUE_READ_CHILD: begin
-        //read child_idx_left and child_idx_right
-        if (children_out_of_range) begin
+      SIFT: begin
+        // The hole's own pair: index (hole - 1) / 2, the hole on the left when its index is odd.
+        we      = 1'b1;
+        wr_addr = PAIR_W'((at - 1) >> 1);
+        din     = par;
+        if (sift_stop) begin
+          if (at[0]) din.l = mem_node(!deq, carry, curr.capacity);
+          else       din.r = mem_node(!deq, carry, curr.capacity);
           next_state = IDLE;
         end else begin
-          addr_a = child_idx_left;
-          addr_b = child_idx_right;
-          next_state = DEQUEUE_COMPARE_CHILD;
+          if (at[0]) din.l = mem_node(1, sift_z.value, curr.capacity);
+          else       din.r = mem_node(1, sift_z.value, curr.capacity);
+          next     = curr_node(carry, sift_left ? at_l : at_r,
+                               deq ? sift_z.capacity + 1 : sift_z.capacity);
+          next_par = dout;
+          rd_addr  = PAIR_W'(sift_left ? at_l : at_r);
         end
       end
 
-      DEQUEUE_COMPARE_CHILD: begin
-        //if both nodes are inactive or we are past the end, we go to idle next
-        if (both_children_inactive || children_out_of_range) begin
-          next_state = IDLE;
-        end else begin
-          // if only one is inactive we pull that value
-          if (dout_a.active && !dout_b.active) begin
-            addr_a = curr.position;
-            we_a = 1;
-            din_a.active   = 1'b1;
-            din_a.value    = dout_a.value;
-            din_a.capacity = curr.capacity;
-
-            addr_b = child_idx_left;
-            we_b = 1;
-            din_b.active   = 1'b0;
-            din_b.value    = '0;
-            din_b.capacity = dout_a.capacity + 1;
-
-            next.value    = curr.value;
-            next.position = child_idx_left;
-            next.capacity = dout_a.capacity + 1;
-          end else if (dout_b.active && !dout_a.active) begin
-            addr_b = curr.position;
-            we_b = 1;
-            din_b.active   = 1'b1;
-            din_b.value    = dout_b.value;
-            din_b.capacity = curr.capacity;
-
-            addr_a = child_idx_right;
-            we_a = 1;
-            din_a.active   = 1'b0;
-            din_a.value    = '0;
-            din_a.capacity = dout_b.capacity + 1;
-
-            next.value    = curr.value;
-            next.position = child_idx_right;
-            next.capacity = dout_b.capacity + 1;
-          end else if (dout_a.active && dout_b.active) begin
-            if (dout_a.value >= dout_b.value) begin
-              addr_a = curr.position;
-              we_a = 1;
-              din_a.active   = 1'b1;
-              din_a.value    = dout_a.value;
-              din_a.capacity = curr.capacity;
-
-              addr_b = child_idx_left;
-              we_b = 1;
-              din_b.active   = 1'b0;
-              din_b.value    = '0;
-              din_b.capacity = dout_a.capacity + 1;
-
-              next.value    = curr.value;
-              next.position = child_idx_left;
-              next.capacity = dout_a.capacity + 1;
-            end else begin
-              addr_b = curr.position;
-              we_b = 1;
-              din_b.active   = 1'b1;
-              din_b.value    = dout_b.value;
-              din_b.capacity = curr.capacity;
-
-              addr_a = child_idx_right;
-              we_a = 1;
-              din_a.active   = 1'b0;
-              din_a.value    = '0;
-              din_a.capacity = dout_b.capacity + 1;
-
-              next.value    = curr.value;
-              next.position = child_idx_right;
-              next.capacity = dout_b.capacity + 1;
-            end
-          end
-          next_state = DEQUEUE_READ_CHILD;
-        end
-      end
-
-      REPLACE_COMPARE_ROOT: begin
-        //if the current node is the only node or the greatest node, we just write into it and go back to idle
-        if (both_children_inactive || children_out_of_range || ((curr.value >= dout_a.value) && (curr.value >= dout_b.value))) begin
-          next_top_level.active   = 1'b1;
-          next_top_level.value    = curr.value;
-          next_top_level.capacity = curr.capacity;
-          next_state = IDLE;
-        end else begin
-          // otherwise swap with the higher priority node
-          // swap with A
-          if ((dout_a.active && !dout_b.active) || (dout_a.value >= dout_b.value)) begin
-            addr_b = child_idx_left;
-            we_b = 1;
-            din_b.active   = 1'b1;
-            din_b.value    = curr.value;
-            din_b.capacity = dout_a.capacity;
-
-            next.value    = curr.value;
-            next.position = child_idx_left;
-            next.capacity = dout_a.capacity;
-
-            next_top_level.active   = 1'b1;
-            next_top_level.value    = dout_a.value;
-            next_top_level.capacity = curr.capacity;
-          end else if ((dout_b.active && !dout_a.active) || (dout_b.value >= dout_a.value)) begin
-            addr_a = child_idx_right;
-            we_a = 1;
-            din_a.active   = 1'b1;
-            din_a.value    = curr.value;
-            din_a.capacity = dout_b.capacity;
-
-            next.value    = curr.value;
-            next.position = child_idx_right;
-            next.capacity = dout_b.capacity;
-
-            next_top_level.active   = 1'b1;
-            next_top_level.value    = dout_b.value;
-            next_top_level.capacity = curr.capacity;
-          end
-          next_state = REPLACE_READ_CHILD;
-        end
-      end
-
-      REPLACE_READ_CHILD: begin
-        //read child_idx_left and child_idx_right
-        if (children_out_of_range) begin
-          next_state = IDLE;
-        end else begin
-          addr_a = child_idx_left;
-          addr_b = child_idx_right;
-          next_state = REPLACE_COMPARE_CHILD;
-        end
-      end
-
-      REPLACE_COMPARE_CHILD: begin
-        if (both_children_inactive || children_out_of_range || ((curr.value >= dout_a.value) && (curr.value >= dout_b.value))) begin
-          addr_a = curr.position;
-          we_a = 1;
-          din_a.active   = 1'b1;
-          din_a.value    = curr.value;
-          din_a.capacity = curr.capacity;
-          next_state = IDLE;
-        end else begin
-          // otherwise swap with the higher priority node
-          // swap with A
-          if ((dout_a.active && !dout_b.active) || (dout_a.value >= dout_b.value)) begin
-            addr_a = curr.position;
-            we_a = 1;
-            din_a.active   = 1'b1;
-            din_a.value    = dout_a.value;
-            din_a.capacity = curr.capacity;
-
-            addr_b = child_idx_left;
-            we_b = 1;
-            din_b.active   = 1'b1;
-            din_b.value    = curr.value;
-            din_b.capacity = dout_a.capacity;
-
-            next.value    = curr.value;
-            next.position = child_idx_left;
-            next.capacity = dout_a.capacity;
-          end else if ((dout_b.active && !dout_a.active) || (dout_b.value >= dout_a.value)) begin
-            addr_b = curr.position;
-            we_b = 1;
-            din_b.active   = 1'b1;
-            din_b.value    = dout_b.value;
-            din_b.capacity = curr.capacity;
-
-            addr_a = child_idx_right;
-            we_a = 1;
-            din_a.active   = 1'b1;
-            din_a.value    = curr.value;
-            din_a.capacity = dout_b.capacity;
-
-            next.value    = curr.value;
-            next.position = child_idx_right;
-            next.capacity = dout_b.capacity;
-          end
-          next_state = REPLACE_READ_CHILD;
-        end
-      end
+      default: next_state = IDLE;
     endcase
     end
   end
 
-  // fsm_idle is gated on !filling so both readies stay low through the reset fill.
-  assign fsm_idle      = (state == IDLE) && !filling;
+  assign full  = (queue_size == COUNT_WIDTH'(QUEUE_SIZE));
+  assign empty = (queue_size == '0);
   // Readies depend on state only, never on i_wrt/i_read, or a hold-valid master deadlocks.
-  assign o_write_ready = (queue_size != QUEUE_SIZE) && fsm_idle;
-  assign o_read_ready  = (queue_size != 0)          && fsm_idle;
-  assign o_data        = (queue_size == 0) ? 0 : top_level.value;
-  assign empty          = (queue_size == 0);
+  assign o_write_ready = (state == IDLE) && !filling && !full;
+  assign o_read_ready  = (state == IDLE) && !filling && !empty;
+  assign o_data        = top_level.value;
 endmodule
