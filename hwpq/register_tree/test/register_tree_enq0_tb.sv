@@ -2,12 +2,23 @@
 // register_tree shim (ENQ_ENA=0 / replace-only) for the shared testbench body.
 
 module register_tree_enq0_tb;
-  localparam int QUEUE_SIZE = 31;
-  localparam int DATA_WIDTH = 16;
+  // Default size; a run may set TB_QUEUE_SIZE and TB_DATA_WIDTH.
+`ifndef TB_QUEUE_SIZE
+  `define TB_QUEUE_SIZE 31
+`endif
+`ifndef TB_DATA_WIDTH
+  `define TB_DATA_WIDTH 16
+`endif
+  localparam int QUEUE_SIZE = `TB_QUEUE_SIZE;
+  localparam int DATA_WIDTH = `TB_DATA_WIDTH;
   localparam bit ENQ_ENA    = 0;
 
   `define TB_CHECK_INTERNAL if (u_dut.head_valid) check_heap();
 
+  // Two levels a cycle: a replace sinks below the root.
+  `define TB_MAX_SETTLE ($clog2(QUEUE_SIZE) / 2)
+  // A command at most every other cycle; two levels settle in one cycle with both readies low.
+  `define TB_UNREACHABLE (COV_ALL_B2B | (QUEUE_SIZE == 3 ? 32'b1 << COV_ACC_SETTLING : 32'b0))
   `include "hwpq_tb_common.svh"
 
   register_tree #(
@@ -25,7 +36,6 @@ module register_tree_enq0_tb;
       .o_data(o_data)
   );
 
-  assign settled = o_write_ready || o_read_ready;
   // The heap invariant, checked by hierarchical reference. `queue` is an
   // implicit binary heap (children of i are 2i+1, 2i+2), and NODES_NEEDED ==
   // QUEUE_SIZE for the 2^k-1 sizes this module requires. Checked only once
@@ -34,16 +44,9 @@ module register_tree_enq0_tb;
   // the invariant. The port alone cannot see a violation: a differently shaped
   // heap still returns a plausible o_data.
   task automatic check_heap();
-    for (int i = 0; i < QUEUE_SIZE; i++) begin
-      if (2 * i + 1 < QUEUE_SIZE)
-        assert (u_dut.queue[i] >= u_dut.queue[2*i+1])
-        else begin error_count++; $error("Heap: node %0d (%d) < left child %0d (%d)",
-                                         i, u_dut.queue[i], 2*i+1, u_dut.queue[2*i+1]); end
-      if (2 * i + 2 < QUEUE_SIZE)
-        assert (u_dut.queue[i] >= u_dut.queue[2*i+2])
-        else begin error_count++; $error("Heap: node %0d (%d) < right child %0d (%d)",
-                                         i, u_dut.queue[i], 2*i+2, u_dut.queue[2*i+2]); end
-    end
+    for (int c = 1; c < QUEUE_SIZE; c++)
+      `CHECK(u_dut.queue[(c-1)/2] >= u_dut.queue[c], ("Heap: node %0d (%0d) < child %0d (%0d)",
+             (c-1)/2, u_dut.queue[(c-1)/2], c, u_dut.queue[c]));
   endtask
 
 endmodule

@@ -72,6 +72,14 @@ module systolic_array #(
   logic                      dequeue_pending;
   logic     [DATA_WIDTH-1:0] next_ob_forecast;
 
+  // OB[2], or empty when the output buffer ends at OB[1].
+  logic     [DATA_WIDTH-1:0] ob_2;
+  if (HALF_SIZE > 2) begin : g_ob_2
+    assign ob_2 = OB[2];
+  end else begin : g_no_ob_2
+    assign ob_2 = MIN_VALUE;
+  end
+
   // Control signals
   int                      size;
   int                      size_next;
@@ -269,7 +277,7 @@ module systolic_array #(
   always_comb begin
     o_data = dequeue_pending ? next_ob_forecast : OB[0];
 
-    IB_zero_to_OB_one = IB[0] > OB[2] && IB[0] < OB[1] && IB[0] > IB[1];
+    IB_zero_to_OB_one = IB[0] > ob_2 && IB[0] < OB[1] && IB[0] > IB[1];
 
     for (int i=0; i<HALF_SIZE-1;i++) begin
       OB_shift[i] = (OB[i+1] >= IB[i]) && (OB[i+1] >= IB[i+1]) && (OB[i+1] != MIN_VALUE);
