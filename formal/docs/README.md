@@ -39,7 +39,9 @@ FORMAL_BACKEND=stub   formal/run.sh --all                      # licence-free; p
 formal/tools/smoke.sh                                          # harness check; needs verilator
 ```
 
-Flags: `--all`, `--selftest`, `--timeout <seconds>`.
+Flags: `--all`, `--selftest`, `--timeout <seconds>`. The timeout, also set by
+`HWPQ_TIMEOUT`, defaults to 1800 s per configuration; a run that exceeds it is mis-sized, so
+shrink the geometry before raising it.
 
 `stub` ships so the harness can be exercised without a licence. Unset,
 `FORMAL_BACKEND` picks a real tool and never falls back to it; `regress.sh` refuses it.
@@ -130,14 +132,10 @@ loose one either way.
 A replace-only build boots full of placeholders, so its reads stay closed until replaces
 have evicted them all; the spec asserts that, and read liveness starts once the fill is done.
 
-**Every assumption is a hole, and the cover set is the only detector.** An
-assumption that is too weak fails loudly; one that is too strong proves
-everything vacuously with a fully green table.
-
 ## 6. Assumptions and limits
 
-Each assumption narrows what is proven; the cover set is what shows none has strangled
-the design.
+Each assumption narrows what is proven. One that is too weak fails loudly; one that
+over-constrains the design proves everything vacuously, and only the cover set shows it.
 
 - **Reserved payloads.** `'0` and all-ones are assumed off `i_data`. They are not supported
   payloads, and the library's behaviour when they are driven is undefined.
@@ -162,7 +160,7 @@ What a proof claims:
   The BRAM trees run at width 2 because the tracked-value asserts do not converge at 3;
   with two legal payloads an ordering assert still tells a maximum from a non-maximum.
   `QUEUE_SIZE=15` does not converge for `bram_tree_pipelined`.
-- **Two-state analysis.** X propagation is out of reach; simulation covers it.
+- **Two-state analysis.** X propagation is not modelled.
 - **Relative to the spec.** A module can meet every interface property while its internal
   accounting is wrong; the white-box addenda exist for the state the ports cannot see.
 

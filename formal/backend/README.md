@@ -14,7 +14,7 @@ only when named, and `regress.sh` refuses it. `stub` ships with the repo, needs 
 licence, fakes the property table, and drives `formal/tools/smoke.sh`.
 
 A backend for a real tool is **not** committed: `.gitignore` excludes everything
-in `formal/backend/` except the files above. That also means no git worktree
+in `formal/backend/` except this README and the two stub files. That also means no git worktree
 contains one, so `regress.sh`, which runs every row in a fresh worktree, exports
 `FORMAL_BACKEND_DIR` pointing back at this checkout. Keeping the backend outside
 the repository entirely (`FORMAL_BACKEND_DIR=~/.formal-backends`) is the
@@ -62,7 +62,7 @@ Property names must be the full dotted path ending in the property's own name
 last dotted component, and so does `regress.sh`; a backend that
 returns bare names makes every `cex:` row read NOT CAUGHT.
 
-## The one rule that matters
+## Errors, not empty results
 
 **A query that cannot be answered must raise a Tcl error. It must never return
 an empty list.**
@@ -89,8 +89,8 @@ The shell half defines three functions:
 
 `backend_launch` must invoke the tool so that it sources `formal/drive.tcl` with
 `HWPQ_CFG`, `FORMAL_BACKEND`, `HWPQ_OUTDIR`, and the variables `run.sh` exports
-(`FORMAL_BACKEND_DIR`, `HWPQ_SELFTEST`) visible in the
-environment. It must apply `$TIMEOUT` and propagate the tool's exit code.
+(`FORMAL_BACKEND_DIR`, `HWPQ_SELFTEST`) visible in the environment. It must apply
+`$TIMEOUT`, exit 124 when the timeout fires, and otherwise propagate the tool's exit code.
 
 `backend::analyze` and `backend::elaborate` must not let a failure escape as a
 Tcl error: record it so `backend::elab_errors` returns non-zero, and return.
