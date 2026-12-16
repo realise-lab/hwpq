@@ -1,392 +1,193 @@
 #!/usr/bin/env bash
 #
-# Mutation regression driver: does the suite still catch each fix's defect?
+# Mutation sweep: each row breaks the design or the harness and requires the suite to notice.
 #
-#   formal/tools/regress.sh <finding>    one row, keyed by SWEEP.tsv (see --list)
-#   formal/tools/regress.sh --all        every row in mutations/SWEEP.tsv
-#   formal/tools/regress.sh --list       show the manifest
-#   formal/tools/regress.sh --replay ... build each worktree from the HEAD each
-#                                        row was RECORDED at, not current HEAD
+#   formal/tools/regress.sh <row>|--all|--list        rows of mutations/SWEEP.tsv
+#   formal/tools/regress.sh --baseline <row>|--all|--list
+#                                                     rows of baseline/MANIFEST.tsv
 #
-# For each row: detached worktree, reintroduce the defect (git revert, or
-# mutations/<finding>.patch), run the module, and require the recorded outcome.
-#
-# TWO INVERSIONS make this different from run.sh, and both matter:
-#
-#   1. run.sh FAILING is success here. A defect that reddens nothing is the bug.
-#      Never trust run.sh's exit code; parse the verdict block.
-#
-#   2. The CONTROL is checked first. A property that is already red at unmutated
-#      HEAD proves nothing when it is red under mutation, for a reason unrelated
-#      to the mutated defect. --all verifies the unmutated tree is clean before
-#      it trusts a single row.
-#
-#      NOTE ON THE WORD: this is the CONTROL run, not the "baseline". In this
-#      project `baseline` means the pre-verification RTL; see
-#      formal/tools/baseline/MANIFEST.tsv, which is a different measurement entirely.
-#
-# TWO MANIFEST COLUMNS THIS SCRIPT ACTS ON:
-#
-#   class     rtl | harness. Most rows mutate the DESIGN and ask whether the
-#             instrument still sees the defect. A harness row mutates the
-#             INSTRUMENT and asks whether it is load-bearing at all. The script
-#             does not branch on this: it reports it, because those are
-#             different questions and a manifest that cannot tell them apart
-#             cannot say which it answered.
-#
-#   head      the HEAD each row's outcome was MEASURED at. NOT the "baseline" --
-#             that word is taken: formal/tools/baseline/MANIFEST.tsv records the
-#             pre-verification RTL, a different measurement.
-#
-#             The sweep runs at current HEAD by design: "does the suite STILL
-#             catch this" is a question about the code as it stands, not a
-#             historical replay. So when HEAD has moved past a row's recorded
-#             one this script WARNS and still runs: a changed outcome is then
-#             a result to investigate rather than drift silently attributed to
-#             the mutation. --replay rebuilds at the recorded HEAD instead,
-#             which is what makes the numbers reproducible rather than dated.
-#
-# Requires FORMAL_BACKEND naming a real tool's backend (formal/backend/README.md).
-# stub and dryrun are refused: every row would "pass" against nothing. One run per
-# module directory at a time: concurrent runs on the same formal/fv_proj/<module>
-# collide on the tool's scratch.
+# A sweep row applies mutations/<row>.patch at HEAD. A baseline row checks out the
+# pre-verification commit, cherry-picks its enabling commits and overlays formal/ from HEAD.
+# Each runs in its own worktree, after the unmutated HEAD of its config has proven clean.
+# Logs land in formal/fv_proj/regress/{sweep,baseline}/. Needs FORMAL_BACKEND naming a real tool.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$(dirname "${SCRIPT_DIR}")")"
-MANIFEST="${SCRIPT_DIR}/mutations/SWEEP.tsv"
 cd "${REPO_ROOT}"
 
-# Every row runs in a fresh worktree, and a real tool's backend is never
-# committed, so no worktree contains one. Point every row back at the backend in
-# THIS checkout, unless FORMAL_BACKEND_DIR already says otherwise.
-export FORMAL_BACKEND_DIR="${FORMAL_BACKEND_DIR:-${REPO_ROOT}/formal/backend}"
+# ---- verdict parsing ----------------------------------------------------------
+# All judgement reads verdict.tcl's own output, never a tool diagnostic.
 
-[ -f "${MANIFEST}" ] || { echo "no manifest at ${MANIFEST}" >&2; exit 2; }
+# verdict_block <log>: the verdict table, empty when the run stopped before proving.
+verdict_block() { sed -n '/verdict =====/,/RESULT:/p' <<<"$1"; }
 
-rows() { grep -v '^#' "${MANIFEST}" | grep -v '^[[:space:]]*$'; }
-
-# --replay is a modifier, not a mode: strip it and dispatch on what is left.
-REPLAY=0
-BASELINE=0
-ARGS=()
-for a in "$@"; do
-  case "$a" in
-    --replay)   REPLAY=1 ;;
-    --baseline) BASELINE=1 ;;
-    *)             ARGS+=("$a") ;;
-  esac
-done
-set -- ${ARGS[@]+"${ARGS[@]}"}
-
-# --baseline selects the OTHER manifest. Everything downstream (dispatch, control
-# runs, drift warning, verdict parsing, exit code) is shared. The two manifests
-# align their column positions precisely so this stays a selector and never grows
-# into a second slightly-different driver.
-if [ "$BASELINE" -eq 1 ]; then
-  MANIFEST="${SCRIPT_DIR}/baseline/MANIFEST.tsv"
-  [ -f "${MANIFEST}" ] || { echo "no baseline manifest at ${MANIFEST}" >&2; exit 2; }
-fi
-
-HEAD_SHA="$(git rev-parse --short HEAD)"
-
-# Comment-only commits sit between each fix and current HEAD, so a fix's own
-# revert or patch does not apply against the trimmed lines. Reverting these
-# first, in every non-baseline worktree, restores the state each row was written
-# against. Baseline mode pins its checkout to the baseline commit directly and
-# never touches HEAD's comment trim, so it is unaffected.
-COMMENT_ONLY_IDS=""
-if [ "$BASELINE" -eq 0 ]; then
-  COMMENT_ONLY_IDS="$(grep -m1 '^#comment-only ' "${MANIFEST}" | cut -d' ' -f2-)"
-fi
-
-# Reverts each trim commit file by file, newest first. A file edited since a trim no longer
-# reverses cleanly and is left at HEAD; a row that needs its old lines then fails as a
-# revert or patch conflict of its own, which is reported distinctly from detection.
-revert_comment_only() {
-  local wt="$1" label="$2" c f skipped=""
-  [ -z "$COMMENT_ONLY_IDS" ] && return 0
-  for c in $COMMENT_ONLY_IDS; do
-    for f in $(cd "$wt" && git diff --name-only "${c}^" "$c"); do
-      if ( cd "$wt" && git diff "${c}^" "$c" -- "$f" | git apply -R --index --check ) >/dev/null 2>&1; then
-        ( cd "$wt" && git diff "${c}^" "$c" -- "$f" | git apply -R --index ) >/dev/null 2>&1
-      else
-        skipped="${skipped} ${f}"
-      fi
-    done
-  done
-  [ -n "$skipped" ] && echo "  ${label}: comment-only trim kept on files edited since:$(tr ' ' '\n' <<<"$skipped" | sort -u | tr '\n' ' ')"
-  return 0
+# count <verdict> <line> <word>: the number before <word> on the "<line>:" row.
+# Anchored on a space or comma before the digits, so "0 cex" never matches "10 cex".
+count() {
+  grep -E "^[[:space:]]*$2[[:space:]]*:" <<<"$1" \
+    | grep -oE "(^|[ ,])[0-9]+ $3(,|$)" | grep -oE '[0-9]+' | head -1
 }
 
+# group <verdict> <label>: the property leaves listed under "<label> (n):", one per line.
+group() {
+  awk -v l="$2" '
+    index($0, "    " l " (") == 1 { on = 1; next }
+    on && /^        [^ ]/        { n = split($1, p, "."); print p[n]; next }
+                                 { on = 0 }' <<<"$1"
+}
+
+# judge <log> <expect>: prints the outcome; returns 0 when the run did what <expect> says.
+#   clean                 a property table with no cex, nothing undetermined or bounded,
+#                         and every cover reachable
+#   cex:a,b               every named leaf is an unexpected counterexample
+#   cover-unreachable[:n] at least one cover unreachable, or exactly n
+#   elab-fail             stopped at the elaboration gate, with no property table
+#   harness-gate          stopped at the multiple-driver gate, with no property table
+judge() {
+  local out="$1" expect="$2" v leaf want missing="" n fired sig
+  v="$(verdict_block "$out")"
+  case "$expect" in
+    clean)
+      if ! grep -q 'asserts:' <<<"$v"; then echo "NO PROPERTY TABLE"; return 1; fi
+      for n in "asserts cex" "asserts bounded" "asserts undetermined" \
+               "covers UNREACHABLE" "covers undetermined"; do
+        if [ "$(count "$v" ${n% *} ${n#* })" != 0 ]; then
+          echo "NOT CLEAN: $(grep -E 'asserts:|covers :' <<<"$v" | tr -s ' ' | tr '\n' ' ')"
+          return 1
+        fi
+      done
+      echo "clean" ;;
+    cex:*)
+      fired="$(group "$v" "unexpected counterexamples")"
+      want="${expect#cex:}"
+      for leaf in ${want//,/ }; do
+        grep -qx "$leaf" <<<"$fired" || missing="${missing} ${leaf}"
+      done
+      if [ -n "$missing" ]; then echo "NOT CAUGHT: missing${missing}"; return 1; fi
+      echo "CAUGHT (${want})" ;;
+    cover-unreachable|cover-unreachable:*)
+      n="$(count "$v" covers UNREACHABLE)"
+      if [ -z "$n" ] || [ "$n" -eq 0 ]; then echo "NOT CAUGHT: no unreachable cover"; return 1; fi
+      if [ "$expect" != cover-unreachable ] && [ "$n" != "${expect#cover-unreachable:}" ]; then
+        echo "CHANGED: ${n} unreachable, expected ${expect#cover-unreachable:}"; return 1
+      fi
+      echo "CAUGHT (${n} unreachable)" ;;
+    elab-fail|harness-gate)
+      # Anchored at line start: a tool that echoes the Tcl it runs prints these inside puts.
+      sig='^[[:space:]]*ELABORATION FAILED:'
+      [ "$expect" = harness-gate ] && sig='^[[:space:]]*MULTIPLY-DRIVEN SIGNALS \('
+      if ! grep -qE "$sig" <<<"$out"; then echo "NOT CAUGHT: no ${expect}"; return 1; fi
+      if grep -q 'asserts:' <<<"$v"; then echo "NOT CAUGHT: a property table was produced"; return 1; fi
+      echo "CAUGHT (${expect})" ;;
+    *) echo "unknown expectation '${expect}'"; return 2 ;;
+  esac
+}
+
+# ---- manifests ----------------------------------------------------------------
+BASELINE=0
+if [ "${1:-}" = "--baseline" ]; then BASELINE=1; shift; fi
+MANIFEST="${SCRIPT_DIR}/mutations/SWEEP.tsv"
+[ "$BASELINE" -eq 1 ] && MANIFEST="${SCRIPT_DIR}/baseline/MANIFEST.tsv"
+[ -f "${MANIFEST}" ] || { echo "no manifest at ${MANIFEST}" >&2; exit 2; }
+
+# SWEEP.tsv:    row config expect description
+# MANIFEST.tsv: row config baseline enabling expect description
+rows() { grep -v '^#' "${MANIFEST}" | grep -v '^[[:space:]]*$'; }
+row_config() { cut -f2 <<<"$1"; }
+row_expect() { if [ "$BASELINE" -eq 1 ]; then cut -f5 <<<"$1"; else cut -f3 <<<"$1"; fi; }
+
 if [ "${1:-}" = "--list" ]; then
-  if [ "$BASELINE" -eq 1 ]; then
-    printf '%-30s %-38s %-9s %-24s %s\n' ROW CONFIG BASELINE ENABLING EXPECT
-    rows | while IFS=$'\t' read -r r cfg base enab harness wb expect notes; do
-      printf '%-30s %-38s %-9s %-24s %s\n' "$r" "$cfg" "$base" "$enab" "$expect"
-    done
-    exit 0
-  fi
-  printf '%-8s %-9s %-22s %-8s %-9s %-7s %s\n' FINDING FIX MODULE CLASS HEAD METHOD EXPECT
-  rows | while IFS=$'\t' read -r f fix mod cls head_at method expect notes; do
-    printf '%-8s %-9s %-22s %-8s %-9s %-7s %s\n' "$f" "$fix" "$mod" "$cls" "$head_at" "$method" "$expect"
+  rows | while IFS= read -r r; do
+    printf '%-26s %-36s %s\n' "$(cut -f1 <<<"$r")" "$(row_config "$r")" "$(row_expect "$r")"
   done
   exit 0
 fi
 
-# ---- backend --------------------------------------------------------------------
-# A licence-free backend would judge every row against an empty property table.
-# Refuse before a single worktree is built, rather than report a sweep of noise.
+# ---- backend ------------------------------------------------------------------
 case "${FORMAL_BACKEND:-}" in
   "")          echo "regress: FORMAL_BACKEND is not set: name a real tool's backend." >&2; exit 2 ;;
   stub|dryrun) echo "regress: FORMAL_BACKEND=${FORMAL_BACKEND} proves nothing; refusing." >&2; exit 2 ;;
 esac
+# A worktree holds no uncommitted backend, so every run reads this checkout's.
+export FORMAL_BACKEND_DIR="${FORMAL_BACKEND_DIR:-${REPO_ROOT}/formal/backend}"
 if [ ! -f "${FORMAL_BACKEND_DIR}/${FORMAL_BACKEND}.sh" ] \
    || ! ( . "${FORMAL_BACKEND_DIR}/${FORMAL_BACKEND}.sh" && backend_available ); then
-  echo "regress: backend '${FORMAL_BACKEND}' in ${FORMAL_BACKEND_DIR} is missing or not runnable here." >&2
+  echo "regress: backend '${FORMAL_BACKEND}' in ${FORMAL_BACKEND_DIR} is missing or not runnable." >&2
   exit 2
 fi
 
-# ---- head drift ---------------------------------------------------------------
-# Printed once, not per row. Each row records the HEAD it was measured at; if
-# HEAD has moved the row still runs, which is the point of a regression driver,
-# but its recorded outcome no longer describes the current code.
-warn_head_drift() {
-  local stale
-  stale="$(rows | awk -F'\t' -v h="${HEAD_SHA}" '$5 != h {print $5}' | sort -u | tr '\n' ' ')"
-  [ -n "${stale// /}" ] || return 0
-  if [ "$REPLAY" -eq 1 ]; then
-    echo "== replaying at each row's recorded HEAD (${stale%% }); current HEAD is ${HEAD_SHA} =="
-  else
-    echo "== NOTE: HEAD is ${HEAD_SHA}; rows were measured at ${stale%% }=="
-    echo "   Rows still run at HEAD: that is the regression question. But a changed"
-    echo "   outcome below may be the code moving rather than the mutation. Use"
-    echo "   --replay to replay a row where its numbers were recorded."
-  fi
-  echo
-}
+HEAD_SHA="$(git rev-parse --short HEAD)"
+LOGS="${REPO_ROOT}/formal/fv_proj/regress/$([ "$BASELINE" -eq 1 ] && echo baseline || echo sweep)"
+mkdir -p "$LOGS"
 
-# ---- control: the unmutated tree must be clean, or no row below means anything -
-check_control() {
-  local mod="$1" ref="$2" wt out
+# run_in <label> <config> <prepare command...>: builds a worktree at HEAD, runs the prepare
+# command inside it, proves <config> and leaves the log in $LOGS/<label>.log.
+run_in() {
+  local label="$1" config="$2" wt; shift 2
   wt="$(mktemp -d)"
-  git worktree add "$wt" --detach "$ref" >/dev/null 2>&1 || return 2
-  revert_comment_only "$wt" "$mod" || { git worktree remove --force "$wt" >/dev/null 2>&1; return 2; }
-  out="$( cd "$wt" && formal/run.sh "$mod" 2>&1 )"
+  if ! git worktree add --detach "$wt" "$HEAD_SHA" >/dev/null 2>&1; then
+    echo "worktree failed" > "$LOGS/${label}.log"; return 2
+  fi
+  if ! ( cd "$wt" && "$@" ) > "$LOGS/${label}.prep" 2>&1; then
+    echo "PREPARE FAILED: $(tail -1 "$LOGS/${label}.prep")" > "$LOGS/${label}.log"
+    git worktree remove --force "$wt" >/dev/null 2>&1; return 2
+  fi
+  ( cd "$wt" && formal/run.sh "$config" ) > "$LOGS/${label}.log" 2>&1
   git worktree remove --force "$wt" >/dev/null 2>&1
-  # Kept for the same reason as each row's log: "control not clean" with nothing
-  # left to read is a verdict whose evidence was destroyed.
-  mkdir -p "${REPO_ROOT}/formal/fv_proj/regress"
-  printf '%s\n' "$out" > "${REPO_ROOT}/formal/fv_proj/regress/control-${mod//\//_}.log"
-  grep -qE '^[[:space:]]*RESULT: PASS' <<<"$out"
-}
-
-# ---- a run that dies BEFORE the property table --------------------------------
-#
-# Two expectations share this shape and differ only in the signature: one class
-# stops at the multiple-driver gate, another at the elaboration gate. The tell in
-# both is the gate's line in the FULL output plus an EMPTY verdict block; sed's range
-# never opens, so there is no "asserts:" line to find. That absence is the
-# discriminator, not an accident: a run that reached the property table failed
-# some other way and must not read as CAUGHT.
-#
-# Both signatures are verdict.tcl's own output, never a tool diagnostic, so the
-# rows survive a change of tool. Match them CASE-SENSITIVELY and anchored at line
-# start. A tool that echoes the Tcl it runs puts the source of those puts
-# statements, and any prose mentioning the condition, into the log: measured on a
-# clean bram_tree log, "7 multiply-driven signals" appears in echoed prose. The
-# empty verdict block is the second conjunct, because one is not enough to hang a
-# row on.
-#
-# Reads $out, $verdict and $finding from the calling run_row (bash locals are
-# visible to callees).
-#
-#   $1 signature regex   $2 human label
-check_elab_fail() {
-  local sig="$1" label="$2"
-  if ! grep -qE "$sig" <<<"$out"; then
-    echo "  ${finding}: *** NOT CAUGHT *** expected ${label}"; return 1
-  fi
-  if grep -q 'asserts:' <<<"$verdict"; then
-    echo "  ${finding}: *** NOT CAUGHT *** ${label} matched, but a property table WAS produced"
-    return 1
-  fi
-  echo "  ${finding}: CAUGHT (${label}, no property table)"
   return 0
 }
 
-# ---- one row ------------------------------------------------------------------
-run_row() {
-  local finding="$1" fix="$2" mod="$3" cls="$4" head_at="$5" method="$6" expect="$7"
-  local wt out verdict ref ceiling rc=0
+prep_none() { :; }
+prep_patch() { git apply "${SCRIPT_DIR}/mutations/$1.patch"; }
+# The checkout follows the baseline commit and formal/ follows HEAD; reversing the two
+# measures today's RTL while claiming the pre-verification design.
+prep_baseline() {
+  local base="$1" enabling="$2" c
+  git checkout -q --detach "$base" && git checkout -q "$HEAD_SHA" -- formal/ || return 1
+  [ "$enabling" = "-" ] && return 0
+  for c in ${enabling//,/ }; do git cherry-pick --no-commit "$c" || return 1; done
+}
 
-  ref="$HEAD_SHA"
-  [ "$REPLAY" -eq 1 ] && ref="$head_at"
-
-  wt="$(mktemp -d)"
-
-  if [ "$BASELINE" -eq 1 ]; then
-    # BASELINE MODE. Field meanings differ: fix=config, mod=baseline commit,
-    # cls=enabling list. The CHECKOUT IS PINNED to the baseline commit and only the
-    # formal/ OVERLAY follows $ref. If the checkout ever follows $ref instead, the
-    # row measures TODAY's RTL while claiming the pre-verification design: it
-    # runs, it looks plausible, and it is silently wrong.
-    local base_commit="$mod" enabling="$cls" config="$fix" got_sha
-    git worktree add "$wt" --detach "$base_commit" >/dev/null 2>&1 \
-      || { echo "  ${finding}: worktree at ${base_commit} failed"; return 2; }
-    got_sha="$(git -C "$wt" rev-parse --short HEAD)"
-    if [ "$got_sha" != "$base_commit" ]; then
-      echo "  ${finding}: *** REFUSING TO RUN *** worktree is at ${got_sha}, expected ${base_commit}"
-      git worktree remove --force "$wt" >/dev/null 2>&1; return 2
-    fi
-    git -C "$wt" checkout "$ref" -- formal/ >/dev/null 2>&1 \
-      || { echo "  ${finding}: could not overlay formal/ from ${ref}"; git worktree remove --force "$wt" >/dev/null 2>&1; return 2; }
-    if [ "$enabling" != "-" ]; then
-      local c
-      for c in ${enabling//,/ }; do
-        ( cd "$wt" && git cherry-pick --no-commit "$c" ) >/dev/null 2>&1 \
-          || { echo "  ${finding}: enabling commit ${c} failed to apply"; git worktree remove --force "$wt" >/dev/null 2>&1; return 2; }
-      done
-    fi
-    mod="$config"
-  else
-  git worktree add "$wt" --detach "$ref" >/dev/null 2>&1 || { echo "worktree failed"; return 2; }
-
-  revert_comment_only "$wt" "$finding" || { git worktree remove --force "$wt" >/dev/null 2>&1; return 2; }
-
-  if [ "$method" = "revert" ]; then
-    ( cd "$wt" && git revert --no-commit "$fix" ) >/dev/null 2>&1 \
-      || { echo "  ${finding}: REVERT CONFLICTS, needs a patch"; git worktree remove --force "$wt" >/dev/null 2>&1; return 2; }
-  else
-    ( cd "$wt" && git apply "${SCRIPT_DIR}/mutations/${finding}.patch" ) 2>/dev/null \
-      || { echo "  ${finding}: patch failed to apply"; git worktree remove --force "$wt" >/dev/null 2>&1; return 2; }
-  fi
-  fi
-
-  # A `timeout:<secs>` row overrides run.sh's ceiling. Only a row whose EXPECTED
-  # outcome is non-convergence may do this: shortening the ceiling on a row that
-  # is supposed to converge manufactures a false timeout. The trade is evidential
-  # strength -- "did not converge in 600 s" is a weaker claim than the same at
-  # 1800 s -- so the ceiling must stay well clear of the control run's slowest
-  # property (174 s at f667f74) or the result reads as slowness, not divergence.
-  ceiling=""
-  case "$expect" in timeout:*) ceiling="${expect#timeout:}" ;; esac
-  if [ -n "$ceiling" ]; then
-    out="$( cd "$wt" && HWPQ_TIMEOUT="$ceiling" formal/run.sh "$mod" 2>&1 )"
-  else
-    out="$( cd "$wt" && formal/run.sh "$mod" 2>&1 )"
-  fi
-  # KEEP THE EVIDENCE. The run happens in a worktree that is deleted below, so
-  # without this the sweep produces a verdict line and destroys everything that
-  # justifies it, and a reproduction ledger whose own results are uncheckable
-  # is the thing this effort exists to avoid. One log per row, overwritten each
-  # sweep, beside the ordinary run artifacts.
-  mkdir -p "${REPO_ROOT}/formal/fv_proj/regress"
-  printf '%s\n' "$out" > "${REPO_ROOT}/formal/fv_proj/regress/${finding}.log"
-  verdict="$(sed -n '/verdict =====/,/RESULT:/p' <<<"$out")"
-
-  case "$expect" in
-    cex:*)
-      # A COMMA LIST REQUIRES EVERY NAMED LEAF, not "at least one". A baseline
-      # row's whole value is the BREADTH of what the harness still sees: pinning
-      # one leaf would let systolic_array drop from five counterexamples to one
-      # and still report CAUGHT, which is the weakened-spec case this exists to
-      # catch. Counts are deliberately NOT pinned: a spec that got weaker loses
-      # a NAMED property, and count drift alone is noise.
-      local leaf missing="" want_list="${expect#cex:}"
-      for leaf in ${want_list//,/ }; do
-        grep -q "\.${leaf}\b" <<<"$verdict" || missing="${missing} ${leaf}"
-      done
-      if [ -z "$missing" ] && grep -qE 'unexpected counterexamples' <<<"$verdict"; then
-        echo "  ${finding}: CAUGHT (${want_list})"
-      else
-        echo "  ${finding}: *** NOT CAUGHT *** missing:${missing:-" (no counterexample block at all)"}"; rc=1
-      fi ;;
-    clean)
-      # A verdict block MUST exist. Without that check "clean" is satisfied by a
-      # run that died before producing a table: a silently-not-running row is
-      # indistinguishable from a passing one, and the clean rows are the most
-      # valuable in the baseline table precisely because they are the canaries.
-      if ! grep -qE 'asserts:' <<<"$verdict"; then
-        echo "  ${finding}: *** NO VERDICT BLOCK *** the run produced no property table"; rc=1
-      elif grep -qE '0 cex' <<<"$verdict" && grep -qE '0 UNREACHABLE' <<<"$verdict"; then
-        echo "  ${finding}: clean, as recorded"
-      else
-        echo "  ${finding}: *** CHANGED *** expected clean, got: $(grep -E 'asserts:|covers :' <<<"$verdict" | tr -s ' ' | tr '\n' ' ')"; rc=1
-      fi ;;
-    cover-unreachable|cover-unreachable:*)
-      local got_n want_cnt="${expect#cover-unreachable}"; want_cnt="${want_cnt#:}"
-      got_n="$(grep -oE '[0-9]+ UNREACHABLE' <<<"$verdict" | head -1 | cut -d' ' -f1)"
-      if [ -z "$got_n" ] || [ "$got_n" -eq 0 ] 2>/dev/null; then
-        echo "  ${finding}: *** NOT CAUGHT *** expected unreachable covers"; rc=1
-      elif [ -n "$want_cnt" ] && [ "$got_n" != "$want_cnt" ]; then
-        echo "  ${finding}: *** COUNT CHANGED *** expected ${want_cnt} unreachable, got ${got_n}"; rc=1
-      else
-        echo "  ${finding}: CAUGHT (vacuity: ${got_n} unreachable)"
-      fi ;;
-    elab-fail)
-      # Keyed on verdict.tcl's own gate line, never on the tool's diagnostic, so
-      # the row survives a change of tool. Anchored at line start: if the tool
-      # echoes the Tcl it runs, the echoed source reads `puts "    ELABORATION
-      # FAILED...` and the anchor does not match it.
-      check_elab_fail '^[[:space:]]*ELABORATION FAILED:' 'elaboration failure' || rc=1 ;;
-    harness-gate)
-      check_elab_fail '^[[:space:]]*MULTIPLY-DRIVEN SIGNALS \(' 'multiply-driven harness gate' || rc=1 ;;
-    timeout|timeout:*)
-      if grep -q 'TIMEOUT' <<<"$out"; then
-        echo "  ${finding}: CAUGHT (non-convergence at ${ceiling:-1800}s, weakest form, names no property)"
-      else
-        echo "  ${finding}: *** NOT CAUGHT *** expected a timeout"; rc=1
-      fi ;;
-    none)
-      if grep -qE '^[[:space:]]*RESULT: PASS' <<<"$out"; then
-        echo "  ${finding}: green, as recorded (not detectable, see manifest notes)"
-      else
-        echo "  ${finding}: *** CHANGED *** recorded as undetectable but something fired"; rc=1
-      fi ;;
-    *) echo "  ${finding}: unknown expectation '${expect}'"; rc=2 ;;
-  esac
-
-  [ "$cls" = "harness" ] && echo "      (harness-class row: the RTL is untouched; this tests the instrument)"
-
-  git worktree remove --force "$wt" >/dev/null 2>&1
+# check <label> <expect>: judges a finished run and prints one line.
+check() {
+  local res rc
+  res="$(judge "$(cat "$LOGS/$1.log")" "$2")"; rc=$?
+  printf '  %-26s %s\n' "$1" "$res"
   return $rc
 }
 
-# ---- dispatch -----------------------------------------------------------------
-fail=0
 if [ "${1:-}" = "--all" ]; then
-  warn_head_drift
-  echo "== control: the unmutated tree must be clean before any row is trusted =="
-  # Unique module+head pairs: with --replay different rows can check out
-  # different commits, and a clean run at one says nothing about the other.
-  while IFS=$'\t' read -r mod head_at; do
-    ref="$HEAD_SHA"; [ "$REPLAY" -eq 1 ] && ref="$head_at"
-    if check_control "$mod" "$ref"; then
-      echo "  $mod @ $ref: clean"
-    else
-      echo "  $mod @ $ref: *** CONTROL NOT CLEAN: rows for this module prove nothing ***"; fail=1
-    fi
-  done < <(rows | awk -F'\t' -v b="$BASELINE" 'BEGIN{OFS="\t"} {print (b==1 ? $2 : $3), $5}' | sort -u)
-  [ "$fail" -eq 0 ] || { echo; echo "REGRESS: aborted, control run dirty"; exit 1; }
-  echo; echo "== mutations =="
-  while IFS=$'\t' read -r f fix mod cls head_at method expect notes; do
-    run_row "$f" "$fix" "$mod" "$cls" "$head_at" "$method" "$expect" || fail=1
-  done < <(rows)
+  selected="$(rows)"
 else
-  want="${1:?usage: regress.sh [--replay] <finding>|--all|--list}"
-  line="$(rows | awk -F'\t' -v w="$want" '$1==w')"
-  [ -n "$line" ] || { echo "no row for '${want}'" >&2; exit 2; }
-  IFS=$'\t' read -r f fix mod cls head_at method expect notes <<<"$line"
-  warn_head_drift
-  ref="$HEAD_SHA"; [ "$REPLAY" -eq 1 ] && ref="$head_at"
-  # In baseline mode the control target is the CONFIG (field 2); the run.sh
-  # argument for a BRAM row is baseline/<config>, not the module name.
-  ctl="$mod"; [ "$BASELINE" -eq 1 ] && ctl="$fix"
-  check_control "$ctl" "$ref" && echo "  $ctl @ $ref control: clean" || { echo "  $ctl: *** CONTROL NOT CLEAN ***"; exit 1; }
-  run_row "$f" "$fix" "$mod" "$cls" "$head_at" "$method" "$expect" || fail=1
+  want="${1:?usage: regress.sh [--baseline] <row>|--all|--list}"
+  selected="$(rows | awk -F'\t' -v w="$want" '$1 == w')"
+  [ -n "$selected" ] || { echo "no row '${want}' in ${MANIFEST}" >&2; exit 2; }
 fi
 
+# A baseline/ config is sized for the old RTL, so its control is the module's own config.
+control_config() { local c="${1#baseline/}"; echo "${c%_baseline}"; }
+
+fail=0
+echo "== control: each config unmutated at ${HEAD_SHA} =="
+for config in $(while IFS= read -r r; do control_config "$(row_config "$r")"; done <<<"$selected" \
+                | sort -u); do
+  run_in "control-${config//\//_}" "$config" prep_none
+  check "control-${config//\//_}" clean || fail=1
+done
+[ "$fail" -eq 0 ] || { echo; echo "REGRESS: a control run is not clean; no row can be judged"; exit 1; }
+
+echo; echo "== rows =="
+while IFS= read -r r; do
+  row="$(cut -f1 <<<"$r")"
+  if [ "$BASELINE" -eq 1 ]; then
+    run_in "$row" "$(row_config "$r")" prep_baseline "$(cut -f3 <<<"$r")" "$(cut -f4 <<<"$r")"
+  else
+    run_in "$row" "$(row_config "$r")" prep_patch "$row"
+  fi
+  check "$row" "$(row_expect "$r")" || fail=1
+done <<<"$selected"
+
 echo
-[ "$fail" -eq 0 ] && echo "REGRESS: all rows behaved as recorded" || echo "REGRESS: a row did not behave as recorded"
-exit $fail
+[ "$fail" -eq 0 ] && echo "REGRESS: every row behaved as recorded" || echo "REGRESS: a row did not"
+exit "$fail"

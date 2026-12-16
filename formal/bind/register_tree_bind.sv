@@ -2,8 +2,6 @@
 
 // Port-map explicitly rather than `.*`, and pass every parameter explicitly.
 
-// HAS_BUSY: the readies drop after a command; the read side returns first, once the root
-// outranks the tree.
 // MAX_SETTLE is taken from the DUT's own timer localparams, so it tracks QUEUE_SIZE. A
 // replace-only build never climbs, so its bound is SINK_CYCLES.
 // HAS_FULL: !o_write_ready means full, not merely busy.
@@ -11,15 +9,8 @@ bind register_tree hwpq_spec #(
     .QUEUE_SIZE (QUEUE_SIZE),
     .DATA_WIDTH (DATA_WIDTH),
     .ENQ_ENA    (ENQ_ENA),
-    .HAS_BUSY   (1'b1),
     .MAX_SETTLE (ENQ_ENA ? SETTLE_MAX : SINK_CYCLES),
-    .HAS_FULL   (1'b1),
-`ifdef HWPQ_UNGATED
-    // run.sh --ungated: drop the workaround and reproduce the recorded defect.
-    .ASSUME_FILL_FIRST (1'b0)
-`else
-    .ASSUME_FILL_FIRST (1'b1)
-`endif
+    .HAS_FULL   (1'b1)
 ) u_spec (
     .i_CLK        (i_CLK),
     .i_RSTn       (i_RSTn),

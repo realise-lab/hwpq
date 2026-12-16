@@ -1,0 +1,13 @@
+diff --git a/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv b/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv
+index 5961acf..5fec68d 100644
+--- a/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv
++++ b/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv
+@@ -551,7 +551,7 @@ module bram_tree_pipelined #(
+   // would leave cmd_dequeue accepting a dequeue that o_read_ready does not
+   // advertise, so a contract-violating dequeue becomes inert instead of
+   // corrupting the size accounting.
+-  assign head_servable = (level_0 != '1);
++  assign head_servable = 1'b1;
+ 
+   assign cmd_dequeue = !i_wrt && i_read && accept_ok && (queue_size != 0) && head_servable;
+   assign cmd_replace = i_wrt && i_read && accept_ok;

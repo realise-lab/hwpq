@@ -1,0 +1,19 @@
+diff --git a/hwpq/register_tree/src/register_tree.sv b/hwpq/register_tree/src/register_tree.sv
+index 6ac48ab..d38e483 100644
+--- a/hwpq/register_tree/src/register_tree.sv
++++ b/hwpq/register_tree/src/register_tree.sv
+@@ -121,12 +121,12 @@ module register_tree #(
+   // Size counter signals
+   assign empty = (size <= 0);
+   assign full = (size >= QUEUE_SIZE);
+-  assign o_write_ready = !full && can_accept;
++  assign o_write_ready = !full && can_accept && size != 2;
+   // A replace-only build resets physically full of '1 placeholders with size==0, so
+   // !empty alone would claim data during the fill phase, before any placeholder is a
+   // real element. ENQ_ENA constant-folds the comparator away in enqueue-capable
+   // builds, which never seat a placeholder at the head.
+-  assign o_read_ready  = !empty && head_ready && (ENQ_ENA || o_data != '1);
++  assign o_read_ready  = !empty && head_ready && size != 2 && (ENQ_ENA || o_data != '1);
+   assign o_data = queue[0];
+ 
+   //----------------------------------------------------------------------

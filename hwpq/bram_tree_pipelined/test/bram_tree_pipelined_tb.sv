@@ -31,7 +31,7 @@ module bram_tree_pipelined_tb;
   assign settled = o_write_ready || o_read_ready;
   // The top two levels of this design are registers rather than memory, so the
   // interesting invariants are reachable without decoding the RAM. All three
-  // are transcribed from formal/spec/hwpq_bram_aux.sv, where they are proven,
+  // are transcribed from formal/spec/hwpq_bram_tree_pipelined_aux.sv, where they are proven,
   // and gated on sift_done: the walk is mid-flight otherwise.
   task automatic check_tree_invariants();
     if (u_dut.sift_done) begin

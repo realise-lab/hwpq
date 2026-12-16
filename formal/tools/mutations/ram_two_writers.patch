@@ -1,0 +1,13 @@
+diff --git a/hwpq/bram_tree_pipelined/src/rams_tdp_rf_rf.sv b/hwpq/bram_tree_pipelined/src/rams_tdp_rf_rf.sv
+index a24b352..4038939 100644
+--- a/hwpq/bram_tree_pipelined/src/rams_tdp_rf_rf.sv
++++ b/hwpq/bram_tree_pipelined/src/rams_tdp_rf_rf.sv
+@@ -32,7 +32,7 @@ module rams_tdp_rf_rf #(
+   // formal need one writing process, or every bit of the array is multiply driven. The two
+   // agree unless both ports write one address in a cycle, which no caller does. Every caller
+   // ties clka and clkb together. Reads are read-first: they sample before this cycle's writes.
+-`ifdef SYNTHESIS
++`ifndef SYNTHESIS
+   always @(posedge clka) begin
+     if (ena) begin
+       if (wea) ram[addra] <= dia;
