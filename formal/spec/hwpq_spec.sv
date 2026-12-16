@@ -1,27 +1,27 @@
 `default_nettype none
-// portable specification for the HWPQ library
+// Portable specification for the HWPQ library.
 //
-// Bound to a DUT from outside (formal/bind/). Reads just the six shared
-// interface ports, so the same file attaches to every architecture in the library
+// Bound to a DUT from formal/bind/. Reads only the six shared interface ports, so the same file
+// attaches to every architecture in the library.
 //
-// Portability Notes:
-// - Every property carries its own explicit `@(posedge i_CLK)` and
-//   `disable iff (!i_RSTn)` instead of using `default clocking` / `default disable iff`,
-//   to avoid relying on tool support, and unblock local testing
-// - `var` on the inputs keeps the ports single-driver under `default_nettype none`.
+// Every property carries its own `@(posedge i_CLK)` and `disable iff (!i_RSTn)` rather than
+// `default clocking` or `default disable iff`, which not every tool supports. `var` on the
+// inputs keeps the ports single-driver under `default_nettype none`.
 //
-// Every assumption below narrows what is proven; the cover set at the end is
-// the only check that one has not strangled the design outright.
+// Every assumption narrows what is proven; the cover set at the end is the only check that one
+// has not over-constrained the design.
 //
-// CONTENTS:
-//   the interface contract promised to the DUT (assumptions)
+// Sections:
+//   the interface contract (assumptions)
+//   accepted commands
 //   occupancy, against the spec's own count of resident elements
+//   the replace-only fill
 //   ordering, via a symbolic tracked value
 //   the anti-vacuity cover set
 
 module hwpq_spec #(
-    // These must match the elaborated DUT. The bind file passes them
-    // explicitly - don't rely on the defaults below
+    // These must match the elaborated DUT. The bind passes every one; the defaults are
+    // placeholders.
     parameter int QUEUE_SIZE = 4,
     parameter int DATA_WIDTH = 3,
     parameter bit ENQ_ENA    = 1,
@@ -30,19 +30,12 @@ module hwpq_spec #(
     // when they already match the next cycle. Must be tight: c_settle_tight checks it.
     parameter int MAX_SETTLE = 1,
 
-    // Does o_write_ready actually drop when the queue is full. The mirror of
-    // the testbench's TB_TRACKS_FULL: a replace-only DUT with no enqueue path
-    // gates nothing on fullness and reports o_write_ready = !busy. Not the same
-    // question as ENQ_ENA - register_array with ENQ_ENA=0 still tracks full.
+    // Whether !o_write_ready means full. A DUT with no enqueue path may gate nothing on
+    // fullness, so its !o_write_ready means only busy. Not the same question as ENQ_ENA:
+    // register_array with ENQ_ENA=0 still tracks full.
     parameter bit HAS_FULL = 1,
 
-    // How many elements the DUT can actually hold, when that is not QUEUE_SIZE.
-    //
-    // The occupancy properties need a capacity to compare against, and for the
-    // register designs it is simply QUEUE_SIZE. systolic_array is the first that
-    // differs: it splits the array into an input and an output buffer and must
-    // keep two slots free for its shift network to move at all, so its real
-    // capacity is QUEUE_SIZE-2.
+    // How many elements the DUT holds, when that is not QUEUE_SIZE.
     parameter int CAPACITY = QUEUE_SIZE
 ) (
     input var logic                  i_CLK,
@@ -55,9 +48,8 @@ module hwpq_spec #(
     input var logic [DATA_WIDTH-1:0] o_data
 );
 
-  // A module is either idle - in which case it cannot be simultaneously full
-  // and empty, so at least one ready is high - or it is mid-operation, in which case
-  // the sequential designs drop both. Same wire the simulation harness uses
+  // High when the DUT is idle, as an idle queue is never both full and empty; a sequential
+  // design drops both readies mid-operation.
   wire settled = o_write_ready || o_read_ready;
 
   // Command decode, straight off {i_wrt, i_read}.
@@ -84,16 +76,16 @@ module hwpq_spec #(
 
 
 `ifdef HWPQ_SELFTEST
-  // Deliberately unprovable, and present in EVERY build. run.sh --selftest
-  // relies on this to show the harness can still report failure.
+  // Unprovable, in every build: run.sh --selftest relies on it to show the harness reports a
+  // failure.
   a_selftest_must_fail : assert property (@(posedge i_CLK) disable iff (!i_RSTn) 1'b0);
 `endif
 
 
   // Accepted commands
 
-  // The DUTs gate acceptance internally on the matching ready, so the same
-  // decode reconstructs it from outside. Either ready may drop alone while the DUT is busy, and
+  // The DUTs gate acceptance on the matching ready, so the same decode reconstructs it from
+  // outside. Either ready may drop alone while the DUT is busy, and
   // a refused command must have no effect. Replace needs o_read_ready, or o_write_ready on an
   // empty queue; a replace-only build takes it on either ready. Everything below counts on
   // these and nothing else.
@@ -130,15 +122,14 @@ module hwpq_spec #(
 
   // Occupancy
 
-  // How many elements the spec believes are resident, from accepted commands
-  // alone, checked against what the DUT advertises. Catches over-acceptance at
-  // the moment it happens, and catches a DUT that refuses work while it still has room.
+  // How many elements the spec believes are resident, from accepted commands alone, checked
+  // against what the DUT advertises: catches over-acceptance as it happens, and a DUT that
+  // refuses work while it has room.
 
   always_comb begin
     occ_next = occ;
-    // A dequeue only removes an ELEMENT if the head was one. In a replace-only
-    // build the head can still be an all-ones placeholder, and popping that
-    // costs the queue no user data.
+    // A dequeue removes an element only if the head is one; a replace-only build's head can
+    // be a placeholder.
     if (acc_enq) occ_next = occ + OCC_W'(1);
     else if (acc_deq && head_is_element && occ > 0) occ_next = occ - OCC_W'(1);
     else if (acc_rep && !head_is_element) occ_next = occ + OCC_W'(1);
@@ -199,11 +190,10 @@ module hwpq_spec #(
 
 
   // Ordering
-  
-  // Rather than a golden sorted array - QUEUE_SIZE x DATA_WIDTH bits of extra
-  // state, which stalls the proof - pick one value and count how many copies the queue 
-  // should hold. `tv` is an unconstrained constant, so proving the properties for it proves
-  // them for every value at once.
+
+  // Instead of a reference sorted array, count how many copies of one value the queue should
+  // hold. `tv` is an unconstrained constant, so proving the properties for it proves them for
+  // every value.
 
   // Complete together. Let h be o_data, offered while o_read_ready:
   //   a_head_is_element says h is not a sentinel.
@@ -212,21 +202,16 @@ module hwpq_spec #(
   // Both tracked asserts are guarded on o_read_ready; a_read_ready_live stops a DUT that
   // loses an element from passing them by reporting empty.
 
-  // Deliberately undriven, so the tool is free to pick any value and must make
-  // the properties hold for all of them. An undriven net plus a stability
-  // assume, not $anyconst: not every SVA parser accepts that construct, and
-  // this spec has to stay portable.
-
+  // Undriven on purpose, so the tool picks any value. An undriven net plus a stability assume,
+  // not $anyconst, which not every parser accepts.
   // verilator lint_off UNDRIVEN
-  // Undriven is the POINT so Verilator's UNDRIVEN warning is expected here and only here
   logic [DATA_WIDTH-1:0] tv;
   // verilator lint_on UNDRIVEN
 
   am_tv_stable : assume property (@(posedge i_CLK) disable iff (!i_RSTn)
       ##1 $stable(tv));
 
-  // tv has to be a value the queue could actually be holding, or the count is
-  // pinned at zero and every property below passes without saying anything.
+  // tv must be a value the queue can hold, or the count stays zero and the asserts are vacuous.
   am_tv_legal : assume property (@(posedge i_CLK) disable iff (!i_RSTn)
       tv != '0 && tv != '1);
 
@@ -234,9 +219,8 @@ module hwpq_spec #(
 
   logic [CNT_W-1:0] cnt, cnt_next;
 
-  // A replace that evicts a non-element pops nothing, but it needs no special
-  // case: o_data is then a sentinel, and am_tv_legal already excludes both, so
-  // the decrement cannot fire.
+  // A replace that evicts a sentinel needs no special case: am_tv_legal excludes both, so the
+  // decrement cannot fire.
   always_comb begin
     cnt_next = cnt;
     if (acc_enq && i_data == tv) cnt_next = cnt + CNT_W'(1);
@@ -260,22 +244,22 @@ module hwpq_spec #(
   a_head_is_element : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       o_read_ready |-> head_is_element);
 
-  // the head outranks everything resident
+  // The head outranks everything resident.
   a_head_is_max : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       settled && o_read_ready && cnt > 0 |-> o_data >= tv);
 
-  // the head is an element that is genuinely present
+  // The head is itself resident.
   a_head_present : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       settled && o_read_ready && cnt == 0 |-> o_data != tv);
 
 
   // Anti-vacuity cover set
 
-  // If any of these comes back UNREACHABLE an assumption has strangled the
-  // design and every `proven` above it is worthless. verdict.tcl fails the run.
+  // An unreachable cover means an assumption over-constrains the design, and the proofs above
+  // it say nothing; verdict.tcl fails the run.
 
-  // Is a SECOND reset in scope? Deliberately no `disable iff (!i_RSTn)`: that
-  // would disable the property exactly while the reset it is covering is active.
+  // A second reset is reachable. No `disable iff`: it would disable the cover during the very
+  // reset it covers.
   c_reset_reasserted : cover property (@(posedge i_CLK)
       i_RSTn ##1 !i_RSTn ##1 i_RSTn);
 

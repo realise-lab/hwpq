@@ -1,31 +1,15 @@
-// White-box addendum for bram_tree_pipelined.
+// White-box addendum for bram_tree_pipelined: what the six ports cannot show.
 //
-// The portable spec (hwpq_spec.sv) binds to this module unchanged and says
-// everything it can from the six-port interface. Three things it cannot see live
-// here, all of them below the port list:
+//   1. The reset fill. The tool ignores the RAMs' `initial` block, so the memory powers up
+//      arbitrary; the fill sequencer must establish it before any ready, on every reset.
+//   2. The index range: whether the out-of-range index expressions the tool warns about are
+//      reached.
+//   3. The readies: what o_write_ready means under HAS_FULL=0, and when o_read_ready may rise.
+//   4. Conservation: the design's own counter against the nodes the tree holds.
 //
-//   1. The BRAM contents at power-up. A formal tool ignores the `initial` block
-//      in rams_tdp_rf_rf.sv, so the memories start arbitrary. Nothing constrains
-//      them: the reset fill sequencer establishes the contents from any power-up
-//      state before the module advertises a ready, which a_no_ready_while_filling
-//      pins.
-//
-//   2. Whether a reset restores that fill. The `filling` sequencer rewrites the
-//      BRAMs on every reset, and a_reset_restores_fill is the acceptance test for
-//      it: the fill is intact by the time the sweep finishes.
-//
-//   3. Whether the out-of-range index expressions the tool warns about are ever
-//      actually reached. Elaboration only says the access MIGHT be out of bound;
-//      the a_*_index_in_range properties decide it.
-//
-// It binds to the RESET HARNESS rather than to bram_tree_pipelined, because
-// distinguishing the first reset from a later one needs i_init_RSTn, which only
-// exists one level up. Everything from the DUT arrives through the bind's port
-// connections.
-//
-// Written for TREE_DEPTH=3 (QUEUE_SIZE=7), where the generate produces exactly
-// one BRAM level: an unpacked-array port cannot be generated over a parameter,
-// so each level would need its own port. Proof sizes are pinned per module.
+// Binds to the reset harness, as telling the first reset from a later one needs i_init_RSTn.
+// Fixed at TREE_DEPTH=3 (QUEUE_SIZE=7), one BRAM level: an unpacked-array port cannot be
+// generated over a parameter, so each further level would need its own port.
 
 module hwpq_bram_tree_pipelined_aux #(
     parameter int QUEUE_SIZE   = 7,
@@ -77,154 +61,69 @@ module hwpq_bram_tree_pipelined_aux #(
     end
   end
 
-  // ---------------------------------------------------------------------------
-  // The power-up fill is not assumed
-  // ---------------------------------------------------------------------------
+  // ---- the reset fill ---------------------------------------------------------------------------
   //
-  // The memories are left entirely free. The reset fill sequencer establishes
-  // their contents before the module advertises a ready, so no assumption is
-  // needed and none is made. Do not add one: it would hide whether the sequencer
-  // works.
-  //
-  // A spec-side assumption could not express it in any case. The obvious
-  //
-  //     am_initial_fill : assume property (!i_init_RSTn |-> fill_intact);
-  //
-  // is vacuous: the tool's initial state is already post-reset, so !i_init_RSTn
-  // is never true at an observed posedge and the precondition comes back
-  // UNREACHABLE, leaving the memories free anyway.
-
-  // ---------------------------------------------------------------------------
-  // The reset defect
-  // ---------------------------------------------------------------------------
-  //
-  // bram_seq resets parent_lvl, parent_idx, level_0, level_1 and every BRAM port
-  // register, but not the BRAM contents. Nothing rewrote them, so a reset
-  // asserted while the queue held data left the memory holding stale nodes while
-  // queue_size reported 0. Fixed by the reset fill sequencer (`filling`).
-  //
-  // The property cannot read
-  //
-  //     a_reset_restores_fill : !i_RSTn |=> fill_intact;
-  //
-  // which would demand the whole memory read all-ones ONE cycle after reset
-  // asserts: a single-cycle bulk clear that no BRAM can do. The achievable
-  // contract is that the sweep has finished before the module will take a
-  // command, which is what these two say together.
+  // The memory is left free at power-up. Do not assume the fill: that would hide whether the
+  // sequencer works. The fill takes many cycles, so the contract is that it completes before
+  // the module takes a command.
   a_reset_restores_fill : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       $fell(filling) |-> fill_intact);
 
-  // ...and nothing may be accepted until it has.
+  // No ready while the fill runs.
   a_no_ready_while_filling : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       filling |-> !o_write_ready && !o_read_ready);
 
-  // ---------------------------------------------------------------------------
-  // The deepest level is reached, which is why the guards were needed
-  // ---------------------------------------------------------------------------
+  // ---- the index range --------------------------------------------------------------------------
   //
-  // addr_a/b, din_a/b, dout_a/b and we_a/b are declared [2:TREE_DEPTH-1]
-  // and eight sites indexed them at [parent_lvl+1]; the tool warns on all of them
-  // but elaborates, so the question is whether the design ever gets there.
-  //
-  // It is a COVER and not an assert, deliberately. The tempting form is
-  //
-  //     (state == ST_READ_MEM) && (parent_lvl > 1) |-> parent_lvl < TREE_DEPTH-1
-  //
-  // but that asks whether the deepest level is ever reached, which it
-  // legitimately is on every walk that sifts to the bottom, so it fails
-  // whether or not the accesses are guarded, and says nothing either way. A
-  // reachability assert is not a bounds check.
-  //
-  // This cover firing is the evidence the guards are needed: these are exactly
-  // the cycles in which [parent_lvl+1] is evaluated, and without a guard that
-  // index is out of range.
+  // addr_a/b, din_a/b, dout_a/b and we_a/b are declared [2:TREE_DEPTH-1] and indexed at
+  // [parent_lvl+1]. The deepest level is reached on every walk that sifts to the bottom, so
+  // this is a cover, not an assert: in these cycles [parent_lvl+1] is out of range unless
+  // guarded.
   c_deepest_level_walked : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
       (state == ST_COMPARE_SWAP) && (parent_lvl == TREE_DEPTH - 1));
 
-  // level_1 is two entries; parent_idx is three bits wide. This one IS a real
-  // bound question (nothing structural stops parent_idx exceeding 1), and it
-  // proves.
+  // level_1 has two entries and parent_idx is three bits; nothing structural keeps it below 2.
   a_level1_index_in_range : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       (parent_lvl == 1) |-> parent_idx < 2);
 
-  // ---------------------------------------------------------------------------
-  // What o_write_ready actually means here
-  // ---------------------------------------------------------------------------
+  // ---- the write ready --------------------------------------------------------------------------
   //
-  // The module has no enqueue datapath at all, and no command it accepts has
-  // fullness as a precondition: a replace on a populated queue is size-neutral.
-  // So o_write_ready is a QUIESCENCE signal wearing a capacity signal's name,
-  // forced to exist by the shared six-port interface. The spec binds with
-  // HAS_FULL=0 for exactly this reason; stating it here is what stops that
-  // parameter from being an unexamined inheritance.
-  //
-  // The right-hand side gained `&& !filling` with the reset fix: the port now
-  // means quiescent AND initialised. Both terms belong in it: the design decodes
-  // commands off exactly this expression, so writing the property against anything
-  // narrower would reopen the ready/accept gap.
+  // No command this module accepts depends on fullness, so o_write_ready means quiescent and
+  // initialised, not "not full". The decode accepts on exactly this expression.
   a_wready_is_quiescence : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       o_write_ready == (sift_done && !filling));
 
-  // root_done really does lead sift_done, which is the premise of the
-  // ready/accept finding below.
+  // root_done leads sift_done, so a read ready on root_done would be refused.
   c_root_before_sift : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
       root_done && !sift_done);
 
-  // ---------------------------------------------------------------------------
-  // Is the DESIGN wrong, or is the spec's model of it wrong?
-  // ---------------------------------------------------------------------------
+  // ---- the design's own counter and heap --------------------------------------------------------
   //
-  // The portable occupancy, a_head_is_max, a_head_present and a_head_is_element
-  // properties fail together. That is either one cause or
-  // several, and the spec cannot tell which, because everything it knows comes
-  // through the same six ports.
-  //
-  // Stating the same claims white-box, against the design's own signals,
-  // decides which side is wrong: the model or the design.
+  // The spec's occupancy and ordering claims, restated against the design's own signals, so a
+  // spec failure can be placed in the design or in the spec's model.
 
-  // Occupancy, asked of the design's own counter rather than of the spec's model.
-  // If this proves while a_occ_bounded fails, the spec is miscounting this
-  // module's replaces, the prime suspect being the o_data == '1 eviction arm,
-  // which has no full guard and which the spec scores as an insert every
-  // time a placeholder reaches the root.
+  // The design's counter stays within capacity.
   a_queue_size_bounded : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       sift_done |-> queue_size <= QUEUE_SIZE);
 
-  // The heap property at the top of the tree, stated locally. a_head_is_max is a
-  // claim about the whole queue reconstructed from the interface; this is the
-  // design's own invariant. If this proves while a_head_is_max fails, the ordering
-  // is sound and the spec's reconstruction is not.
+  // The root outranks its children.
   a_root_outranks_children : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       sift_done |-> (level_0 >= level_1[0]) && (level_0 >= level_1[1]));
 
-  // A placeholder at the root is the ORDINARY fill mechanism: all-ones is the
-  // maximum, so it floats to the root and each replace evicts one. This cover
-  // therefore fires on every normal fill and proves nothing on its own. It is kept
-  // only as the baseline for the one below it.
+  // A placeholder at the root of a non-empty queue: the ordinary fill, as all-ones floats to
+  // the root and each replace evicts one.
   c_root_placeholder_nonempty : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
       sift_done && (queue_size > 0) && (level_0 == '1));
 
-  // Every placeholder has been evicted by the time the queue is full, so the root
-  // holds real data there. Unreachable against a sound memory model, so the
-  // knowledge is kept as the invariant it actually is.
+  // A full queue has evicted every placeholder, so its root holds an element.
   a_no_placeholder_at_capacity : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       sift_done && (queue_size == QUEUE_SIZE) |-> level_0 != '1);
 
-  // ---------------------------------------------------------------------------
-  // Conservation: which side of the disagreement is wrong
-  // ---------------------------------------------------------------------------
+  // ---- conservation -----------------------------------------------------------------------------
   //
-  // c_placeholder_at_capacity is reachable and a_queue_size_bounded proves, so the
-  // counter and the contents disagree without the counter ever exceeding its
-  // bound. That leaves two candidates and the covers cannot separate them: either
-  // the sift network duplicates or drops a node, or the counter moves when the
-  // contents do not. These two properties decide it by direction.
-  //
-  // Both sentinels mark a free slot ('1 is the reset placeholder and '0 is what
-  // DEQUEUE writes into the root at :410), and neither is a legal payload
-  // (am_payload_legal), so the node count holding real data is exactly QUEUE_SIZE
-  // minus the free ones. At TREE_DEPTH=3 the tree is level_0, level_1[0..1] and
-  // four level-2 nodes.
+  // queue_size against the nodes holding an element. Both sentinels mark a free node: '1 is the
+  // reset placeholder and '0 is what a dequeue writes into the root; neither is a legal payload.
+  // At TREE_DEPTH=3 the tree is level_0, level_1[0..1] and four level-2 nodes.
   localparam int L2_NODES = 2 ** (TREE_DEPTH - 1);
 
   logic [3:0] occupied;
@@ -237,15 +136,10 @@ module hwpq_bram_tree_pipelined_aux #(
       if (ram_l2[k] != '1 && ram_l2[k] != '0) occupied = occupied + 1;
   end
 
-  // SAMPLING POINT. Not sift_done, which is a cycle too early to read the tree.
-  // addr/din/we are registered from their next_* forms, so a level-2
-  // write reaches the memory two cycles after WRITE_MEM, while level_0 and
-  // level_1 land after one, and sift_done, registered the same way, rises in
-  // between. Sampled on sift_done alone both properties below fail in BOTH
-  // directions at 13 and 15 cycles, which is the register/memory skew and not a
-  // defect. Three consecutive quiet cycles put every write in the memory.
-  // Delayed explicitly rather than with $past, which needs a clocking context a
-  // continuous assign does not have.
+  // Sample point: three cycles of sift_done. A level-2 write reaches the memory two cycles after
+  // WRITE_MEM and the registers one, with sift_done rising between, so sampling on sift_done
+  // alone sees the skew as a conservation failure. Delayed by hand, as $past needs a clocking
+  // context that a continuous assign lacks.
   logic sift_done_d1, sift_done_d2;
   always_ff @(posedge i_CLK or negedge i_RSTn) begin
     if (!i_RSTn) begin
@@ -256,31 +150,16 @@ module hwpq_bram_tree_pipelined_aux #(
       sift_done_d2 <= sift_done_d1;
     end
   end
-  // `&& !filling` is load-bearing. sift_done RESETS HIGH, so without it the window
-  // opens two cycles after reset, in the middle of the placeholder sweep, when
-  // the memory is half written and counting the tree is meaningless. With the
-  // memory contents powering up arbitrary by design, `occupied` at cycle 0 is
-  // whatever the tool picked; both conservation properties would fail at a depth
-  // of ONE cycle on that, which is the tell: a real conservation defect needs
-  // commands to have happened.
+  // `!filling` is required: sift_done resets high, so without it the window opens mid-fill,
+  // over a half-written memory.
   wire quiesced = sift_done && sift_done_d1 && sift_done_d2 && !filling;
 
-  // Vacuity guard: the window has to be reachable with the queue non-trivial, or
-  // both properties below prove by never being evaluated.
+  // The window is reachable with more than one element.
   c_quiesced_nonempty : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
       quiesced && (queue_size > 1));
 
-  // The replace-over-empty-marker case, which counts CORRECTLY. Worth stating
-  // because it looks like it should not: queue_size_comb increments on
-  // `o_data == '1` or on `queue_size == 0 && i_data != 0`, and neither arm mentions
-  // '0, the empty marker DEQUEUE writes into the root. Reading the source suggests
-  // a replace evicting a '0 adds an element and counts nothing, which is exactly
-  // the shape a_size_not_understated would catch if it were true.
-  //
-  // It is not: c_replace_over_zero is reachable, so a replace really does evict a
-  // '0, and the increment fires anyway: the `queue_size == 0` arm covers the
-  // case that matters. Kept as a proven invariant so the next reader does not
-  // re-derive the same wrong idea.
+  // A replace that evicts the '0 a dequeue left at the root counts an insert. Neither arm of
+  // queue_size_comb names '0; the `queue_size == 0` arm is the one that fires.
   c_replace_over_zero : cover property (@(posedge i_CLK) disable iff (!i_RSTn)
       cmd_replace && (level_0 == '0));
 
@@ -288,30 +167,21 @@ module hwpq_bram_tree_pipelined_aux #(
       (cmd_replace && (level_0 == '0) && (queue_size < QUEUE_SIZE))
       |=> queue_size == $past(queue_size) + 1);
 
-  // The counter claims more elements than the tree holds: data was dropped by the
-  // sift, or an increment fired without an insert.
+  // The counter never claims more elements than the tree holds.
   a_size_not_overstated : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       quiesced |-> queue_size <= occupied);
 
-  // Nothing moves in the tree without a command to justify it. Written to bisect
-  // a_size_not_understated: if the contents could change while quiescent with no
-  // command accepted, the walk's write-back was at fault rather than the counter --
-  // and kept because it is the stronger statement of the two: it holds per-cycle,
-  // where conservation only relates two aggregates.
+  // The occupied count holds still while quiescent and given no command.
   a_occupied_stable_when_idle : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       (quiesced && !cmd_replace && !cmd_dequeue) |=> (occupied == $past(occupied)));
 
-  // The tree holds more elements than the counter claims: the sift duplicated a
-  // node, or an insert fired without an increment.
+  // The tree never holds more elements than the counter claims.
   a_size_not_understated : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       quiesced |-> queue_size >= occupied);
 
-  // ---------------------------------------------------------------------------
-  // The advertised read the module then refuses
-  // ---------------------------------------------------------------------------
+  // ---- the read ready ---------------------------------------------------------------------------
   //
-  // The decode takes a read only once sift_done, so o_read_ready must not rise earlier:
-  // root_done, the root write-back at the start of the walk, is too soon.
+  // The decode takes a read only once sift_done, so o_read_ready must not rise earlier.
   a_read_ready_is_acceptable : assert property (@(posedge i_CLK) disable iff (!i_RSTn)
       o_read_ready |-> sift_done);
 
