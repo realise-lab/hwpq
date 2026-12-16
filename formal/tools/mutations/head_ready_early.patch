@@ -1,0 +1,13 @@
+diff --git a/hwpq/register_tree/src/register_tree.sv b/hwpq/register_tree/src/register_tree.sv
+index 6ac48ab..caf4ab4 100644
+--- a/hwpq/register_tree/src/register_tree.sv
++++ b/hwpq/register_tree/src/register_tree.sv
+@@ -354,7 +354,7 @@ module register_tree #(
+     else next_head_cnt = '0;
+   end
+ 
+-  assign head_ready = (head_cnt == 0);
++  assign head_ready = (head_cnt <= 1);
+ 
+   // Data-adaptive alternatives (release earlier, but put a cone on the critical
+   // path). O(1) root-local is sound only without enqueue (a climber can outrank

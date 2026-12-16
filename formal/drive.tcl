@@ -1,16 +1,13 @@
 # formal/drive.tcl - read a .cfg, build the model, hand off to verdict.tcl.
 #
-# Run from the REPO ROOT; every path in a .cfg is repo-relative. formal/run.sh
-# sets the environment below and invokes this through the selected backend.
+# Run from the repo root; every path in a .cfg is repo-relative. formal/run.sh sets the
+# environment below and invokes this through the selected backend.
 #
-#   HWPQ_CFG            path to the config to run                     REQUIRED
-#   FORMAL_BACKEND      backend name                                  REQUIRED
+#   HWPQ_CFG            path to the config to run                     Required
+#   FORMAL_BACKEND      backend name                                  Required
 #   FORMAL_BACKEND_DIR  where <name>.tcl lives           Default formal/backend
 #   HWPQ_SELFTEST       1 = compile the deliberately-broken property  Default 0
-#   HWPQ_UNGATED        1 = drop the workaround assumptions           Default 0
-#
-# The mode plumbing lives here rather than in each config because it is
-# identical everywhere: the old per-module scripts repeated it fifteen times.
+#   HWPQ_OUTDIR         where verdict.tcl writes the summary          Default formal/
 
 proc hwpq_env {name default} {
     if {[info exists ::env($name)] && $::env($name) ne ""} { return $::env($name) }
@@ -19,7 +16,6 @@ proc hwpq_env {name default} {
 
 set HWPQ_CFG      [hwpq_env HWPQ_CFG ""]
 set HWPQ_SELFTEST [hwpq_env HWPQ_SELFTEST 0]
-set HWPQ_UNGATED  [hwpq_env HWPQ_UNGATED 0]
 set backend_name  [hwpq_env FORMAL_BACKEND ""]
 set backend_dir   [hwpq_env FORMAL_BACKEND_DIR [file join formal backend]]
 
@@ -58,7 +54,6 @@ set cfg(reset)               ""
 set cfg(module)              ""
 set cfg(allow_bounded)       0
 set cfg(expect_cex)          {}
-set cfg(expect_cex_ungated)  {}
 set cfg(expect_cex_selftest) {}
 
 set fh [open $HWPQ_CFG r]
@@ -75,7 +70,7 @@ foreach line [split [read $fh] "\n"] {
         param   { lappend cfg_params [lindex $val 0] [lindex $val 1] }
         helper  { lappend cfg_helpers $val }
         top - clock - reset - module - allow_bounded -
-        expect_cex - expect_cex_ungated - expect_cex_selftest {
+        expect_cex - expect_cex_selftest {
             if {[info exists seen($key)]} {
                 puts "FORMAL ERROR: ${HWPQ_CFG}:${lineno}: '$key' given twice\
                       (first at line $seen($key)); a silent overwrite would change\
@@ -105,13 +100,11 @@ if {[llength $cfg_sources] == 0} {
 }
 
 # ---- verdict settings -------------------------------------------------------
-# Loaded BEFORE the build so the elaboration gate is available between steps.
+# Loaded before the build so the elaboration gate is available between steps.
 set HWPQ_MODULE        $cfg(module)
 set HWPQ_ALLOW_BOUNDED $cfg(allow_bounded)
 set HWPQ_HELPERS       $cfg_helpers
-if {$HWPQ_UNGATED} {
-    set HWPQ_EXPECT_CEX $cfg(expect_cex_ungated)
-} elseif {$HWPQ_SELFTEST && $cfg(expect_cex_selftest) ne ""} {
+if {$HWPQ_SELFTEST && $cfg(expect_cex_selftest) ne ""} {
     set HWPQ_EXPECT_CEX $cfg(expect_cex_selftest)
 } else {
     set HWPQ_EXPECT_CEX $cfg(expect_cex)
@@ -123,11 +116,6 @@ set defines {}
 if {$HWPQ_SELFTEST} {
     puts "### SELF-TEST MODE: the self-test property is deliberately unprovable."
     lappend defines HWPQ_SELFTEST
-}
-if {$HWPQ_UNGATED} {
-    puts "### UNGATED MODE: workaround assumptions dropped; the recorded"
-    puts "###               shortcomings are expected to reproduce."
-    lappend defines HWPQ_UNGATED
 }
 
 # ---- build ------------------------------------------------------------------

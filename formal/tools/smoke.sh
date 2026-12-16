@@ -1,22 +1,14 @@
 #!/usr/bin/env bash
 #
-# Local validation. Runs everything that can be checked WITHOUT the formal
-# tool's license, so a broken spec is caught in seconds instead of after an
-# SSH round trip.
-#
-# Four checks:
+# Licence-free checks of the formal harness, in seconds:
 #   1. lint:      the spec and bind elaborate together under Verilator
-#   2. polarity+: normal build: the plumbing property must NOT fire
-#   3. polarity-: HWPQ_SELFTEST build: the self-test property MUST fire
-#   4. verdict:   verdict.tcl parses, and its decisions return the right
-#                   exit codes for clean / cex / unreachable-cover /
-#                   no-asserts / expected-cex cases
+#   2. polarity+: normal build: no spec property may fire
+#   3. polarity-: HWPQ_SELFTEST build: the self-test property must fire, so the harness can
+#                 report a failure
+#   4. verdict:   verdict.tcl parses, and returns the right exit code for each case in
+#                 smoke/smoke_tcl.tcl
 #
-# Check 3 is the important one. A harness that cannot report failure is worse
-# than no harness, and this is how we know it can before trusting a green run.
-#
-# What this CANNOT do: prove anything. Simulation samples; only the formal tool
-# decides. Passing smoke.sh means "worth a real proof run", not "correct".
+# Proves nothing: simulation samples. Passing means worth a real proof run, not correct.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -41,17 +33,12 @@ need verilator
 need tclsh
 
 echo "=== 1. lint: spec + bind elaborate against the DUT ==="
-# Waivers, each deliberate:
-#   UNUSEDSIGNAL  some interface ports are wired for future properties
-#                 before anything reads them.
-#   SYNCASYNCNET  inherent to `disable iff (!i_RSTn)` on an async-reset design:
-#                 the RTL flops i_RSTn asynchronously, the property samples it
-#                 synchronously. That is exactly what `disable iff` is for, and
-#                 it is how the formal tool's `reset ~i_RSTn` works too. Not a
-#                 defect.
-#   GENUNNAMED /  pre-existing warnings in the RTL itself, not introduced here.
-#   WIDTHEXPAND   Left waived so this check only ever fails on OUR code.
-#   DECLFILENAME  hwpq_spec.sv holds a module of the same name; harmless.
+# Waivers:
+#   UNUSEDSIGNAL  the spec's readies_exact is read only when MAX_SETTLE > 0.
+#   SYNCASYNCNET  the RTL flops i_RSTn asynchronously and `disable iff` samples it.
+#   GENUNNAMED,   warnings in the RTL, waived so this check fails only on the formal files.
+#   WIDTHEXPAND
+#   DECLFILENAME  each bind file also holds its reset harness module.
 if verilator --lint-only --timing --assert -sv -Wall \
      -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-GENUNNAMED -Wno-WIDTHEXPAND \
      -Wno-SYNCASYNCNET \
@@ -74,13 +61,13 @@ build_and_run () {  # $1 = tag, $2... = extra verilator args
 }
 
 echo
-echo "=== 2. polarity+: the plumbing property must NOT fire ==="
+echo "=== 2. polarity+: no spec property may fire ==="
 if build_and_run good; then
   ok "normal build ran clean"
 else
   rc=$?
   if [ "$rc" -eq 99 ]; then bad "normal build did not compile"; sed 's/^/        /' "${WORK}/build_good.log" | tail -15
-  else bad "plumbing property fired on a correct DUT (exit $rc)"; sed 's/^/        /' "${WORK}/run_good.log" | tail -10; fi
+  else bad "a spec property fired on a correct DUT (exit $rc)"; sed 's/^/        /' "${WORK}/run_good.log" | tail -10; fi
 fi
 
 echo

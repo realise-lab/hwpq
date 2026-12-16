@@ -1,0 +1,13 @@
+diff --git a/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv b/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv
+index 5961acf..8c8818f 100644
+--- a/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv
++++ b/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv
+@@ -450,7 +450,7 @@ module bram_tree_pipelined #(
+       for (lvl_comb = 2; lvl_comb < TREE_DEPTH; lvl_comb++) begin
+         next_addr_a[lvl_comb] = fill_cnt[ADDRESS_WIDTH:0];
+         next_din_a[lvl_comb]  = '1;
+-        next_we_a[lvl_comb]   = (fill_cnt < NODES_NEEDED[$bits(fill_cnt)-1:0]);
++        next_we_a[lvl_comb]   = 1'b0;
+         next_we_b[lvl_comb]   = 1'b0;
+       end
+     end

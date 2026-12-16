@@ -1,0 +1,13 @@
+diff --git a/hwpq/register_array/src/register_array.sv b/hwpq/register_array/src/register_array.sv
+index 86448fd..f4d3b32 100644
+--- a/hwpq/register_array/src/register_array.sv
++++ b/hwpq/register_array/src/register_array.sv
+@@ -78,7 +78,7 @@ module register_array #(
+   // !empty alone would claim data during the fill phase, before any placeholder is a
+   // real element. ENQ_ENA constant-folds the comparator away in enqueue-capable
+   // builds, which never seat a placeholder at the head.
+-  assign o_read_ready = !empty && (ENQ_ENA || o_data != '1);
++  assign o_read_ready = !empty;
+   assign o_data = queue[0];
+ 
+   always_ff @(posedge i_CLK or negedge i_RSTn) begin

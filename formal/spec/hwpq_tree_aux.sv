@@ -1,6 +1,5 @@
 `default_nettype none
 // White-box addendum for the register trees: the settle countdowns never release early.
-// Kept apart from hwpq_spec.sv, which reads only the interface and binds to every module.
 // head_valid gates the write side and must imply the full heap order; head_ready gates the
 // read side and must imply that the root outranks every node.
 

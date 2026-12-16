@@ -1,0 +1,13 @@
+diff --git a/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv b/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv
+index 5961acf..9e66745 100644
+--- a/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv
++++ b/hwpq/bram_tree_pipelined/src/bram_tree_pipelined.sv
+@@ -571,7 +571,7 @@ module bram_tree_pipelined #(
+   //-------------------------------------------------------------------------
+   // Assignments for status and output.
+   //-------------------------------------------------------------------------
+-  assign o_write_ready = accept_ok;
++  assign o_write_ready = accept_ok && queue_size != QUEUE_SIZE;
+   // root_done rises on the ROOT write-back, the first step of the walk; sift_done
+   // only when the walk terminates, up to TREE_DEPTH-1 levels and ~4 cycles per
+   // level later. Gating on root_done alone would advertise a dequeue that
