@@ -5,9 +5,8 @@ library, so adding a design to the suite costs two short files. Eight
 architectures are proved across thirteen configurations.
 
 This document is the manual: how to run the suite, what a module must do to be
-provable by it, and how to add one. What the suite found, and the justification
-for the resulting RTL and testbench changes, is in [`results.md`](results.md).
-The backend contract is in [`../backend/README.md`](../backend/README.md).
+provable by it, what the proofs do not cover, and how to add a module. The backend
+contract is in [`../backend/README.md`](../backend/README.md).
 
 ## 1. What this proves, and what it does not
 
@@ -24,8 +23,8 @@ Both run at the same tree size, so together they cover the whole design.
 
 It does not prove throughput, timing, area, or anything about `hybrid_tree`,
 which is outside both the simulation suite and formal scope. Proofs run at small
-geometry (`QUEUE_SIZE=7`, `DATA_WIDTH=3` or less) because the properties are
-about protocol, not width.
+geometry because the properties are about protocol, not width; section 6 lists
+each one and the other limits.
 
 ## 2. Quick start
 
@@ -124,7 +123,39 @@ have evicted them all; the spec asserts that, and read liveness starts once the 
 assumption that is too weak fails loudly; one that is too strong proves
 everything vacuously with a fully green table.
 
-## 6. Adding an architecture
+## 6. Assumptions and limits
+
+Each assumption narrows what is proven; the cover set is what shows none has strangled
+the design.
+
+- **Reserved payloads.** `'0` and all-ones are assumed off `i_data`. They are not supported
+  payloads, and the library's behaviour when they are driven is undefined.
+- **The tracked value** `tv` is a legal payload, so the ordering asserts never track a
+  sentinel; `a_head_is_element` covers the sentinels instead.
+- **Hybrid power-up.** The tool leaves register initial values free, so the hybrid proofs pin
+  the power-up state of the tree reset sequencer, which the FPGA bitstream loads. Later resets
+  are unconstrained.
+
+What a proof claims:
+
+- **One geometry per configuration**, and nothing about others:
+
+  | Family | Geometry |
+  |---|---|
+  | `register_array`, `register_array_pipelined` | `QUEUE_SIZE=4`, `DATA_WIDTH=3` |
+  | `register_tree`, `register_tree_pipelined` | `QUEUE_SIZE=7`, `DATA_WIDTH=3` |
+  | `systolic_array` | `QUEUE_SIZE=8`, `DATA_WIDTH=3` |
+  | `bram_tree`, `bram_tree_pipelined` | `QUEUE_SIZE=7`, `DATA_WIDTH=2` |
+  | hybrid, both halves | three trees of seven, six-entry buffers, `DATA_WIDTH=3` |
+
+  The BRAM trees run at width 2 because the tracked-value asserts do not converge at 3;
+  with two legal payloads an ordering assert still tells a maximum from a non-maximum.
+  `QUEUE_SIZE=15` does not converge for `bram_tree_pipelined`.
+- **Two-state analysis.** X propagation is out of reach; simulation covers it.
+- **Relative to the spec.** A module can meet every interface property while its internal
+  accounting is wrong; the white-box addenda exist for the state the ports cannot see.
+
+## 7. Adding an architecture
 
 1. Write `bind/<module>_bind.sv`: a reset harness declaring `i_init_RSTn` as the
    elaboration top, and a `bind` of `hwpq_spec` with the parameters above. The
@@ -140,13 +171,15 @@ everything vacuously with a fully green table.
 
 `formal/tools/template/` generates the skeleton.
 
-## 7. When a run fails
+## 8. When a run fails
 
 **Read the elaboration warnings before the property table.** On a newly bound
 module the harness is the newer, less exercised artifact and deserves suspicion
 before the design does. A multiply-driven RAM model lets the tool choose the
 memory contents, which fails properties for reasons that say nothing about the
-design — and it is announced at elaboration, not in the table.
+design — and it is announced at elaboration, not in the table. Write each RAM array
+from one process outside `SYNTHESIS`; the library's RAMs split their ports only under
+it, where block-RAM inference needs one process per port.
 
 The verdict fails on an elaboration error, a multiply-driven design, unreachable
 covers, and an empty assert table, which means a bind that never attached.
@@ -154,7 +187,7 @@ covers, and an empty assert table, which means a bind that never attached.
 Counterexamples are evidence that *something* is wrong. Check in this order:
 the bind parameters, then the spec's assumptions, then the RTL.
 
-## 8. Regression mechanisms
+## 9. Regression mechanisms
 
 `tools/regress.sh --all` applies each patch in `tools/mutations/` at HEAD and checks
 the suite still notices: `tools/mutations/SWEEP.tsv` names each row's config and the
