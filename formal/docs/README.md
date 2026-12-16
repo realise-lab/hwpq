@@ -112,9 +112,20 @@ Configuration is entirely through bind parameters:
 | `MAX_SETTLE` | worst-case cycles a quiet DUT takes to make both readies exact |
 
 Pass `MAX_SETTLE` from the DUT's own localparam where one exists, so it tracks
-`QUEUE_SIZE`. Where no such localparam exists the value is hand-derived and does
-not track geometry: re-derive it when the walk structure or `QUEUE_SIZE`
-changes.
+`QUEUE_SIZE`. Where none exists the value is hand-derived and does not track geometry:
+re-derive it when the walk structure or `QUEUE_SIZE` changes. `c_settle_tight` fails a
+loose one either way.
+
+| Module | `MAX_SETTLE` |
+|---|---|
+| `register_array` | 0: no busy state |
+| `register_array_pipelined` | 1, hand-derived: one compare-exchange orders the head |
+| `register_tree` | `SETTLE_MAX`, or `SINK_CYCLES` when replace-only |
+| `register_tree_pipelined` | `SETTLE_CYCLES` |
+| `systolic_array` | 1, hand-derived: the read side drops for one cycle |
+| `bram_tree` | the longer of the reset fill (`PAIRS`) and a walk (`TREE_DEPTH`) |
+| `bram_tree_pipelined` | the longer of the reset fill and a walk, from its localparams |
+| `hybrid_systolic_heap_standin` | 22, hand-derived at the proof sizes |
 
 A replace-only build boots full of placeholders, so its reads stay closed until replaces
 have evicted them all; the spec asserts that, and read liveness starts once the fill is done.
@@ -177,12 +188,13 @@ What a proof claims:
 module the harness is the newer, less exercised artifact and deserves suspicion
 before the design does. A multiply-driven RAM model lets the tool choose the
 memory contents, which fails properties for reasons that say nothing about the
-design — and it is announced at elaboration, not in the table. Write each RAM array
+design, and it is announced at elaboration, not in the table. Write each RAM array
 from one process outside `SYNTHESIS`; the library's RAMs split their ports only under
 it, where block-RAM inference needs one process per port.
 
-The verdict fails on an elaboration error, a multiply-driven design, unreachable
-covers, and an empty assert table, which means a bind that never attached.
+The verdict fails on an elaboration error, a multiply-driven design, black-boxed logic,
+an unproven helper, unreachable covers, and an empty assert table, which means a bind
+that never attached.
 
 Counterexamples are evidence that *something* is wrong. Check in this order:
 the bind parameters, then the spec's assumptions, then the RTL.

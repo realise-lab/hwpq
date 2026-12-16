@@ -26,11 +26,11 @@ Build, called by `drive.tcl` in this order:
 
 | proc | arguments | returns |
 |---|---|---|
-| `backend::clear` | — | — |
-| `backend::analyze` | `files defines` | — |
-| `backend::elaborate` | `top params` | — |
-| `backend::clock` | `expr` | — |
-| `backend::reset` | `expr` | — |
+| `backend::clear` | none | none |
+| `backend::analyze` | `files defines` | none |
+| `backend::elaborate` | `top params` | none |
+| `backend::clock` | `expr` | none |
+| `backend::reset` | `expr` | none |
 
 `files` is a list of repo-relative paths, `defines` a list of macro names, and
 `params` a flat `{NAME VALUE NAME VALUE}` list.
@@ -39,14 +39,14 @@ Prove and classify, called by `verdict.tcl`:
 
 | proc | arguments | returns |
 |---|---|---|
-| `backend::elab_errors` | — | integer count of elaboration errors |
-| `backend::prove_all` | — | — |
-| `backend::prove_list` | `props` | — |
-| `backend::assume_proven` | `props` | — |
+| `backend::elab_errors` | none | integer count of elaboration errors |
+| `backend::prove_all` | none | none |
+| `backend::prove_list` | `props` | none |
+| `backend::assume_proven` | `props` | none |
 | `backend::property_list` | `type statuses` | list of property names |
 | `backend::design_info` | `kind` | list; `{}` means clean |
-| `backend::assumption_status` | — | — (error if unsupported) |
-| `backend::report` | `outdir name` | — |
+| `backend::assumption_status` | none | none (error if unsupported) |
+| `backend::report` | `outdir name` | none |
 
 `type` is `assert` or `cover`. `statuses` is a list of spellings to match, so a
 rename in one tool release cannot silently drop a whole failure category; an assert not yet
@@ -72,7 +72,7 @@ list as a fact about the design. Conflating the two lets a multiple-driver
 query that silently returns nothing read as "this design is clean", with every
 property that then fails against invented memory contents escalated as a
 design defect. If your tool cannot answer a `design_info` kind, raise
-an error — do not return `{}`.
+an error; do not return `{}`.
 
 `backend::assumption_status` is the one exception: `verdict.tcl` catches its
 error and downgrades to a note, because vacuity is still caught by the cover
