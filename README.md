@@ -163,7 +163,7 @@ If you use this library in your work, please include a reference to the followin
 @inproceedings{wu2025hwpq,
   author = {Wu, Charlie and Rovinski, Austin},
   title = {Revisiting Hardware Priority Queue Architectures},
-  booktitle = {Fourth Workshop on Open-Source Computer Architecture Research (OSCAR)}
+  booktitle = {Fourth Workshop on Open-Source Computer Architecture Research (OSCAR)},
   year = {2025},
   month = {June}
 }
