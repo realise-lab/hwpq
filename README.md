@@ -80,7 +80,7 @@ Before running the synthesis and analysis, ensure you have the following install
 
   - Download here: https://www.xilinx.com/support/download.html
 
-- **Python 3**: verison>=3.8 preferred
+- **Python 3**: version>=3.8 preferred
 
 ## ⌨️ Running Synthesis and Analysis
 
@@ -95,13 +95,13 @@ Re-running synthesis is not necessary as all data is already available within ea
     cd vivado-runtime
     ```
 
-3.  Execute the parameter sweep Bash script, this script would find sweep through all possible combinations of **enqueue swtich (if supported)**, **queue_size (you can change the range inside of the script)** with **data width set to 16 bits (change also be changed inside of the script)**:
+3.  Execute the parameter sweep Bash script, which sweeps through all possible combinations of **enqueue switch (if supported)**, **queue_size (you can change the range inside of the script)** with **data width set to 16 bits (can also be changed inside of the script)**:
 
     ```bash
     ./run_param_sweep_parallel.sh <architecture>
     ```
 
-    - Aviable architectures:
+    - Available architectures:
 
       - register_tree
       - register_tree_pipelined
@@ -113,7 +113,7 @@ Re-running synthesis is not necessary as all data is already available within ea
       - hybrid_systolic_bram_heap
       - hybrid_tree
 
-4.  Alternatively, if you just want to synthesize an architecture under a specific configurations, you could also run the tcl scipt instead:
+4.  Alternatively, if you just want to synthesize an architecture under a specific configuration, you could also run the Tcl script instead:
 
     ```bash
     vivado -mode batch -source ../vivado-synthesis_tcl/synth_design_param_sweep_parallel.tcl -tclargs <architecture_name> <enqueue_on/off> <data_width> <queue_size>
@@ -159,7 +159,7 @@ Throughput is the maximum achieved frequency divided by the measured cycles per 
     python3 py-scripts/analysis_py/src/plotter.py
     ```
 
-## 📐 Current Support Priority Queue Architectures
+## 📐 Currently Supported Priority Queue Architectures
 
 ### Register Based
 
@@ -196,7 +196,7 @@ If you use this library in your work, please include a reference to the followin
 ```
 
 ## 📝 References
-The architectures in this library are primarily dervied from the following references:
+The architectures in this library are primarily derived from the following references:
 
 ```
 @article{moon2000,
