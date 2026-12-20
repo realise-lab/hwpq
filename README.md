@@ -89,10 +89,10 @@ Re-running synthesis is not necessary as all data is already available within ea
 ### Synthesis
 
 1.  Clone the repository.
-2.  Navigate to the `hwpq` directory:
+2.  From the repository root, navigate to the `vivado-runtime` directory:
 
     ```bash
-    cd hwpq/vivado-runtime
+    cd vivado-runtime
     ```
 
 3.  Execute the parameter sweep Bash script, this script would find sweep through all possible combinations of **enqueue swtich (if supported)**, **queue_size (you can change the range inside of the script)** with **data width set to 16 bits (change also be changed inside of the script)**:
