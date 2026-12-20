@@ -30,7 +30,33 @@
 
 ## 🏗️ Project Structure
 
-![repo_structure](./imgs/hwpq_structure.png)
+```
+hwpq/
+├── hwpq/                                    architectures
+│   ├── README.md                            comparison and plots
+│   └── <architecture>/
+│       ├── src/                             RTL
+│       ├── test/                            testbench shims
+│       ├── vivado_analysis_results_16bit_xcau25p/
+│       └── cycle_profile_16bit/
+├── test/
+│   ├── run_all_sims.sh                      runs every testbench
+│   ├── common/                              shared testbench body
+│   └── perf/cycle_profile.sh                cycles per operation
+├── formal/                                  formal verification
+├── py-scripts/
+│   ├── requirements.txt
+│   └── analysis_py/
+│       ├── src/plotter.py                   runs the analysis and writes the plots
+│       └── test/                            unit tests
+├── scripts/run_sweeps.sh                    cycle profile and synthesis sweep together
+├── vivado-runtime/
+│   └── run_param_sweep_parallel.sh          runs the parallel Tcl script over every configuration
+├── vivado-synthesis_tcl/
+│   ├── synth_design_param_sweep_parallel.tcl   max achievable frequency of one configuration
+│   └── synth_design_param_sweep.tcl            serial sweep of every configuration
+└── imgs/                                    figures
+```
 
 - `hwpq/` - Contains RTL implementations of different priority queue architectures, along with **pre-collected key metrics logs**.
 
