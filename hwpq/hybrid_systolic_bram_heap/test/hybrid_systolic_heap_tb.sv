@@ -11,9 +11,9 @@ module hybrid_systolic_heap_tb;
   localparam int DATA_WIDTH = bram_tree_pkg::DATA_WIDTH;
   localparam bit ENQ_ENA    = 1;
 
-  // o_read_ready drops for the cycle after a read.
-  `define TB_READ_RECOVERY 1
-
+  // A loose upper bound: the tree memory rewrite after a reset, two tree walks and the buffers.
+  `define TB_MAX_SETTLE (2 * bram_tree_pkg::NODES_NEEDED + 4 * bram_tree_pkg::TREE_DEPTH \
+                        + 2 * bram_tree_pkg::SYSTOLIC_QUEUE_SIZE)
   `include "hwpq_tb_common.svh"
 
   hybrid_systolic_heap u_dut (
@@ -27,5 +27,4 @@ module hybrid_systolic_heap_tb;
       .o_data(o_data)
   );
 
-  assign settled = o_write_ready || o_read_ready;
 endmodule

@@ -30,7 +30,33 @@
 
 ## 🏗️ Project Structure
 
-![repo_structure](./imgs/hwpq_structure.png)
+```
+hwpq/
+├── hwpq/                                    architectures
+│   ├── README.md                            comparison and plots
+│   └── <architecture>/
+│       ├── src/                             RTL
+│       ├── test/                            testbench shims
+│       ├── vivado_analysis_results_16bit_xcau25p/
+│       └── cycle_profile_16bit/
+├── test/
+│   ├── run_all_sims.sh                      runs every testbench
+│   ├── common/                              shared testbench body
+│   └── perf/cycle_profile.sh                cycles per operation
+├── formal/                                  formal verification
+├── py-scripts/
+│   ├── requirements.txt
+│   └── analysis_py/
+│       ├── src/plotter.py                   runs the analysis and writes the plots
+│       └── test/                            unit tests
+├── scripts/run_sweeps.sh                    cycle profile and synthesis sweep together
+├── vivado-runtime/
+│   └── run_param_sweep_parallel.sh          runs the parallel Tcl script over every configuration
+├── vivado-synthesis_tcl/
+│   ├── synth_design_param_sweep_parallel.tcl   max achievable frequency of one configuration
+│   └── synth_design_param_sweep.tcl            serial sweep of every configuration
+└── imgs/                                    figures
+```
 
 - `hwpq/` - Contains RTL implementations of different priority queue architectures, along with **pre-collected key metrics logs**.
 
@@ -42,15 +68,19 @@
 
 - `vivado-synthesis_tcl/` - Tcl scripts for Vivado synthesis.
 
+- `test/` - The shared simulation testbench (`test/run_all_sims.sh` runs every architecture; see `test/README.md`) and the cycle profiler (`test/perf/cycle_profile.sh`).
+
+- `formal/` - Formal verification of the architectures against one shared specification; see [`formal/docs/README.md`](formal/docs/README.md).
+
 ## ❗ Prerequisites
 
 Before running the synthesis and analysis, ensure you have the following installed:
 
-- **Xilinx Vivado**: 2024.2 preferred
+- **Xilinx Vivado**: 2026.1, the version the published results use
 
   - Download here: https://www.xilinx.com/support/download.html
 
-- **Python 3**: verison>=3.8 preferred
+- **Python 3**: version>=3.8 preferred
 
 ## ⌨️ Running Synthesis and Analysis
 
@@ -59,32 +89,31 @@ Re-running synthesis is not necessary as all data is already available within ea
 ### Synthesis
 
 1.  Clone the repository.
-2.  Navigate to the `hwpq` directory:
+2.  From the repository root, navigate to the `vivado-runtime` directory:
 
     ```bash
-    cd hwpq/vivado-runtime
+    cd vivado-runtime
     ```
 
-3.  Execute the parameter sweep Bash script, this script would find sweep through all possible combinations of **enqueue swtich (if supported)**, **queue_size (you can change the range inside of the script)** with **data width set to 16 bits (change also be changed inside of the script)**:
+3.  Execute the parameter sweep Bash script, which sweeps through all possible combinations of **enqueue switch (if supported)**, **queue_size (you can change the range inside of the script)** with **data width set to 16 bits (can also be changed inside of the script)**:
 
     ```bash
     ./run_param_sweep_parallel.sh <architecture>
     ```
 
-    - Aviable architectures:
+    - Available architectures:
 
       - register_tree
       - register_tree_pipelined
       - register_array
       - register_array_pipelined
       - systolic_array
-      - bram_tree
       - bram_tree_pipelined
-      - bram_tree_pair
+      - bram_tree
       - hybrid_systolic_bram_heap
       - hybrid_tree
 
-4.  Alternatively, if you just want to synthesize an architecture under a specific configurations, you could also run the tcl scipt instead:
+4.  Alternatively, if you just want to synthesize an architecture under a specific configuration, you could also run the Tcl script instead:
 
     ```bash
     vivado -mode batch -source ../vivado-synthesis_tcl/synth_design_param_sweep_parallel.tcl -tclargs <architecture_name> <enqueue_on/off> <data_width> <queue_size>
@@ -97,9 +126,8 @@ Re-running synthesis is not necessary as all data is already available within ea
       - register_array
       - register_array_pipelined
       - systolic_array
-      - bram_tree
       - bram_tree_pipelined
-      - bram_tree_pair
+      - bram_tree
       - hybrid_systolic_bram_heap
       - hybrid_tree
 
@@ -111,25 +139,27 @@ Re-running synthesis is not necessary as all data is already available within ea
 
 ### Analysis
 
-1.  Navigate to the `hwpq` directory:
+Throughput is the maximum achieved frequency divided by the measured cycles per operation. The cycle counts come from the cycle profiler and are stored beside the synthesis results, in each architecture's `cycle_profile_16bit/` directory.
+
+1.  From the repository root, install the required Python packages:
 
     ```bash
-    cd hwpq/vivado-runtime
+    pip install -r py-scripts/requirements.txt
     ```
 
-2.  Install the required Python packages:
+2.  Re-profile an architecture only if you've modified it. `SIM` selects `iverilog` (default), `xrun` or `vcs`:
 
     ```bash
-    pip install -r ../py-scripts/requirements.txt
+    test/perf/cycle_profile.sh <architecture>
     ```
 
-3.  Process and visualize the results using the Python plotting script:
+3.  Process and visualize the results. The plots are written to `vivado-analysis_plots/`:
 
     ```bash
-    python ../py-scripts/analysis_py/src/plotter
+    python3 py-scripts/analysis_py/src/plotter.py
     ```
 
-## 📐 Current Support Priority Queue Architectures
+## 📐 Currently Supported Priority Queue Architectures
 
 ### Register Based
 
@@ -145,11 +175,9 @@ Re-running synthesis is not necessary as all data is already available within ea
 
 ### BRAM Based
 
-- #### [BRAM Tree](hwpq/bram_tree/README.md)
-
 - #### [BRAM Tree Pipelined](hwpq/bram_tree_pipelined/README.md)
 
-- #### [BRAM Tree (Pair)](hwpq/bram_tree_pair/README.md)
+- #### [BRAM Tree](hwpq/bram_tree/README.md)
 
 - #### [Hybrid Systolic BRAM Heap](hwpq/hybrid_systolic_bram_heap/README.md)
 
@@ -161,14 +189,14 @@ If you use this library in your work, please include a reference to the followin
 @inproceedings{wu2025hwpq,
   author = {Wu, Charlie and Rovinski, Austin},
   title = {Revisiting Hardware Priority Queue Architectures},
-  booktitle = {Fourth Workshop on Open-Source Computer Architecture Research (OSCAR)}
+  booktitle = {Fourth Workshop on Open-Source Computer Architecture Research (OSCAR)},
   year = {2025},
   month = {June}
 }
 ```
 
 ## 📝 References
-The architectures in this library are primarily dervied from the following references:
+The architectures in this library are primarily derived from the following references:
 
 ```
 @article{moon2000,
