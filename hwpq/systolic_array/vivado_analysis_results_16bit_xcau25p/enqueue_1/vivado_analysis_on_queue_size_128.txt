@@ -1,0 +1,55 @@
+Analysis for QUEUE_SIZE = 128, ENQ_ENA = 1
+
+Synthesis: 63s
+
+Frequency: 100 MHz -> Implementation: 2m 14s -> 134s
+Frequency: 100 MHz -> Power: 0.642 W
+Frequency: 100 MHz -> CLB LUTs Used: 13056
+Frequency: 100 MHz -> CLB LUTs Util%: 9.26 %
+Frequency: 100 MHz -> CLB Registers Used: 2072
+Frequency: 100 MHz -> CLB Registers Util%: 0.73 %
+Frequency: 100 MHz -> BRAM Util: 0
+Frequency: 100 MHz -> BRAM Util%: 0.00 %
+Frequency: 100 MHz -> WNS: 1.070 ns
+Frequency: 100 MHz -> Achieved Frequency: 111.982 MHz
+
+
+Frequency: 150 MHz -> Implementation: 5m 54s -> 354s
+Frequency: 150 MHz -> Power: 0.764 W
+Frequency: 150 MHz -> CLB LUTs Used: 13554
+Frequency: 150 MHz -> CLB LUTs Util%: 9.61 %
+Frequency: 150 MHz -> CLB Registers Used: 2072
+Frequency: 150 MHz -> CLB Registers Util%: 0.73 %
+Frequency: 150 MHz -> BRAM Util: 0
+Frequency: 150 MHz -> BRAM Util%: 0.00 %
+Frequency: 150 MHz -> WNS: 0.011 ns
+Frequency: 150 MHz -> Achieved Frequency: 150.248 MHz
+
+
+Frequency: 200 MHz -> Implementation: 9m 37s -> 577s
+Frequency: 200 MHz -> Power: 0.886 W
+Frequency: 200 MHz -> CLB LUTs Used: 13919
+Frequency: 200 MHz -> CLB LUTs Util%: 9.87 %
+Frequency: 200 MHz -> CLB Registers Used: 2072
+Frequency: 200 MHz -> CLB Registers Util%: 0.73 %
+Frequency: 200 MHz -> BRAM Util: 0
+Frequency: 200 MHz -> BRAM Util%: 0.00 %
+Frequency: 200 MHz -> WNS: -1.794 ns
+Frequency: 200 MHz -> Achieved Frequency: 147.189 MHz
+
+
+WNS exceeded -1 ns, finished
+
+Frequency: 175 MHz -> Implementation: 6m 16s -> 376s
+Frequency: 175 MHz -> Power: 0.823 W
+Frequency: 175 MHz -> CLB LUTs Used: 13854
+Frequency: 175 MHz -> CLB LUTs Util%: 9.83 %
+Frequency: 175 MHz -> CLB Registers Used: 2081
+Frequency: 175 MHz -> CLB Registers Util%: 0.74 %
+Frequency: 175 MHz -> BRAM Util: 0
+Frequency: 175 MHz -> BRAM Util%: 0.00 %
+Frequency: 175 MHz -> WNS: -1.067 ns
+Frequency: 175 MHz -> Achieved Frequency: 147.465 MHz
+
+
+Analysis completed for ENQ_ENA=1, QUEUE_SIZE=128

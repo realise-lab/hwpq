@@ -72,9 +72,17 @@ module systolic_array #(
   logic                      dequeue_pending;
   logic     [DATA_WIDTH-1:0] next_ob_forecast;
 
+  // OB[2], or empty when the output buffer ends at OB[1].
+  logic     [DATA_WIDTH-1:0] ob_2;
+  if (HALF_SIZE > 2) begin : g_ob_2
+    assign ob_2 = OB[2];
+  end else begin : g_no_ob_2
+    assign ob_2 = MIN_VALUE;
+  end
+
   // Control signals
-  int                      size;
-  int                      size_next;
+  logic [$clog2(QUEUE_SIZE)-1:0] size;
+  logic [$clog2(QUEUE_SIZE)-1:0] size_next;
   logic                    full;
   logic                    empty;
   
@@ -265,20 +273,19 @@ module systolic_array #(
     end
   end
 
+  // In its own block: OB_shift_valid derives from it and feeds the comparisons below, and one
+  // block writing the first and reading the second is a loop to a simulator.
+  always_comb begin : compute_ob_shift
+    for (int i=0; i<HALF_SIZE-1;i++) begin
+      OB_shift[i] = (OB[i+1] >= IB[i]) && (OB[i+1] >= IB[i+1]) && (OB[i+1] != MIN_VALUE);
+    end
+  end
+
   // Combinational logic
   always_comb begin
     o_data = dequeue_pending ? next_ob_forecast : OB[0];
 
-    IB_zero_to_OB_one = IB[0] > OB[2] && IB[0] < OB[1] && IB[0] > IB[1];
-
-    for (int i=0; i<HALF_SIZE-1;i++) begin
-      OB_shift[i] = (OB[i+1] >= IB[i]) && (OB[i+1] >= IB[i+1]) && (OB[i+1] != MIN_VALUE);
-    end 
-    OB_shift_valid[0] = OB[0] == 0;
-    for (int i=1; i<HALF_SIZE-1;i++) begin
-      OB_shift_valid[i] = (OB[i-1] == 0 || OB_shift_valid[i-1]) && OB_shift[i-1];
-    end
-
+    IB_zero_to_OB_one = IB[0] > ob_2 && IB[0] < OB[1] && IB[0] > IB[1];
 
     // comparsion results
     for (int i = 0; i < HALF_SIZE; i++) begin
@@ -300,15 +307,9 @@ module systolic_array #(
       || ((OB[i] == 0) && (i == 0) && (IB[i] <= OB[i+1]))
       ;
     end
-    
-    IB_shift_valid[HALF_SIZE-2] = IB[HALF_SIZE-1] == MIN_VALUE;
-    for (int i=HALF_SIZE-3; i >= 0; i--) begin
-      // we can do shifts if at some point the value ahead of us is 0, otherwise we must swap as there is no room for shifts
-      IB_shift_valid[i] = (IB[i+1] == 0 || IB_shift_valid[i+1] || IB_shift_to_OB[i+1]) 
-      && !((IB_greater_than_OB[i+1] || IB_greater_than_OB[i]) && !(i < (HALF_SIZE-1) && OB_shift[i] && OB_shift_valid[i]));
-    end
+  end
 
-    // compute size_next
+  always_comb begin : compute_size_next
     if (enq_ok) begin
       size_next = size + 1;
     end else if (!i_wrt && i_read && o_read_ready) begin
@@ -322,20 +323,57 @@ module systolic_array #(
     end else begin
       size_next = size;
     end
-
   end
 
-  // IB_shift_valid without its input-dependent head-forward term, so the readies depend on
-  // state only. An IB->OB move counts only while OB[0] shifts, where a forwarded write
-  // lands in OB[0]; elsewhere IB_room never exceeds IB_shift_valid.
-  always_comb begin
-    IB_room[HALF_SIZE-2] = IB[HALF_SIZE-1] == MIN_VALUE;
-    for (int i=HALF_SIZE-3; i >= 0; i--) begin
-      IB_room[i] = (IB[i+1] == 0 || IB_room[i+1]
-                    || (IB_greater_than_OB_next[i+1] && OB_shift[i] && OB_shift_valid[i]
-                        && OB_shift[0] && OB_shift_valid[0]))
-      && !((IB_greater_than_OB[i+1] || IB_greater_than_OB[i]) && !(OB_shift[i] && OB_shift_valid[i]));
-    end
+  // Shift lookahead: whether a slot can move this cycle depends on every slot between it and the
+  // nearest hole. Each chain is x[k] = g[k] | (p[k] & x[k-1]), computed on an adder's carries.
+  localparam int LINKS = HALF_SIZE - 1;
+
+  // The carry into bit k+1 of (g|p) + g is x[k]. p[0] must be 0.
+  function automatic logic [LINKS-1:0] carry_scan(input logic [LINKS-1:0] g,
+                                                  input logic [LINKS-1:0] p);
+    logic [LINKS:0] a, b, c;
+    a = {1'b0, g | p};
+    b = {1'b0, g};
+    c = (a + b) ^ a ^ b;
+    return c[LINKS:1];
+  endfunction
+
+  logic [LINKS-1:0] ob_g, ob_p, ob_x;        // link k is slot k
+  logic [LINKS-1:0] ib_g, room_g, ib_p;      // link k is slot LINKS-1-k: these run from the tail
+  logic [LINKS-1:0] ib_x, room_x;
+
+  // An OB slot moves toward the head when a hole is ahead of it.
+  assign ob_g[0] = OB[0] == MIN_VALUE;
+  assign ob_p[0] = 1'b0;
+  assign ib_g[0]   = IB[HALF_SIZE-1] == MIN_VALUE;
+  assign room_g[0] = IB[HALF_SIZE-1] == MIN_VALUE;
+  assign ib_p[0]   = 1'b0;
+  for (genvar i = 1; i < LINKS; i++) begin : g_ob_links
+    assign ob_g[i] = (OB[i-1] == MIN_VALUE) && OB_shift[i-1];
+    assign ob_p[i] = OB_shift[i-1];
+  end
+
+  // An IB slot moves toward the tail when there is room behind it. IB_room leaves out the
+  // input-dependent head-forward term, so the readies depend on state only: an IB->OB move
+  // counts only while OB[0] shifts, where a forwarded write lands in OB[0].
+  for (genvar i = 0; i < LINKS - 1; i++) begin : g_ib_links
+    wire ob_moves = OB_shift[i] && OB_shift_valid[i];
+    wire hole     = IB[i+1] == MIN_VALUE;
+    wire free     = !((IB_greater_than_OB[i+1] || IB_greater_than_OB[i]) && !ob_moves);
+    assign ib_p[LINKS-1-i]   = free;
+    assign ib_g[LINKS-1-i]   = free && (hole || IB_shift_to_OB[i+1]);
+    assign room_g[LINKS-1-i] = free && (hole || (IB_greater_than_OB_next[i+1] && ob_moves
+                                                 && OB_shift[0] && OB_shift_valid[0]));
+  end
+
+  assign ob_x   = carry_scan(ob_g, ob_p);
+  assign ib_x   = carry_scan(ib_g, ib_p);
+  assign room_x = carry_scan(room_g, ib_p);
+  for (genvar i = 0; i < LINKS; i++) begin : g_lookahead
+    assign OB_shift_valid[i] = ob_x[i];
+    assign IB_shift_valid[i] = ib_x[LINKS-1-i];
+    assign IB_room[i]        = room_x[LINKS-1-i];
   end
 
 endmodule
